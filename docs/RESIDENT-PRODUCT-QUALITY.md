@@ -56,7 +56,7 @@ The first gameplay implementation should use a deterministic mapping from the re
 - **Withdrawal/purchase:** consume FIFO by default. Add a separate explicit quality-selection operation only if a player-facing market needs it; do not silently change existing callers to prefer expensive goods.
 - **Profession transfer:** move the source batches' quality and remaining provenance into target batches; do not flatten them into one target batch.
 - **Daily consumption:** remove quantity FIFO across batches and update the aggregate projection atomically.
-- **Capacity:** continue to enforce capacity against the sum of all remaining batches for the same business/profession/material.
+- **Capacity:** new deposits and production continue to enforce capacity against the sum of all remaining batches for the same business/profession/material. Releasing goods that were previously reserved by a trade is different: the exact reserved quantity and quality must be restored even if capacity was reduced after reservation. Such a release may temporarily put aggregate stock above the current configured capacity; goods must never be silently discarded or a confirmed refund left without its stock restoration.
 - **Zero balances:** delete exhausted batches; retain or delete zero aggregate rows according to existing repository behavior, consistently.
 
 ## API direction
@@ -189,12 +189,13 @@ an evidence note:
 
 The resolution and any stock restoration run in one SQLite transaction and only
 apply while the trade is still `REVIEW_REQUIRED`. Repeated or stale admin
-actions return false. If the business stock capacity no longer has room for a
-release, the transaction fails without changing the journal; staff must resolve
-the capacity conflict rather than silently overfill the business. Evidence is
-stored in the trade's audit/error field. This repository method is a persistence
-primitive; an authenticated permission-checked admin command/UI remains a
-separate integration task.
+actions return false. When a resolution proves that no goods were delivered,
+the exact reserved quantity and quality are restored even if business capacity
+was reduced after reservation. This may temporarily exceed the current capacity;
+preventing item loss and keeping the journal consistent takes priority over the
+new capacity limit. Evidence is stored in the trade's audit/error field. The
+repository method is a persistence primitive; an authenticated permission-
+checked admin command/UI is implemented separately.
 
 ## Provider-neutral purchase orchestration
 
@@ -220,6 +221,6 @@ The durable journal now exposes a bounded, oldest-first query for transactions i
 - `/raskolnpc resident trade resolve <ID> cancelled_unpaid <evidence>` confirms that neither payment nor delivery occurred; the exact quality quantity is restored.
 - `/raskolnpc resident trade resolve <ID> refunded_not_delivered <evidence>` confirms a completed refund and no delivery; the exact quality quantity is restored.
 
-Resolution is compare-and-set and stock restoration plus journal state change occur in one SQLite transaction. Evidence is mandatory and stored in the journal. The command does not contact an economy provider, inspect a player's inventory, or infer the correct outcome. An administrator must verify external bank/provider records and inventory first. If capacity prevents stock restoration, the transaction remains in review and no partial change is committed.
+Resolution is compare-and-set and stock restoration plus journal state change occur in one SQLite transaction. Evidence is mandatory and stored in the journal. The command does not contact an economy provider, inspect a player's inventory, or infer the correct outcome. An administrator must verify external bank/provider records and inventory first. When stock is released, the exact reserved goods are restored even if capacity was lowered in the meantime; the stock may temporarily exceed the new capacity rather than lose goods.
 
 These commands provide reconciliation for the provider-neutral journal only. They do not enable player purchases, a Vault adapter, a player-facing market, or currency handling.
