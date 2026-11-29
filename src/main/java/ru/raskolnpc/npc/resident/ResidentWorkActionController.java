@@ -56,6 +56,15 @@ final class ResidentWorkActionController {
         };
     }
 
+    void retainResidents(java.util.Set<NpcId> activeResidents) {
+        Objects.requireNonNull(activeResidents, "activeResidents");
+        lastActionTicks.keySet().retainAll(activeResidents);
+    }
+
+    int trackedResidentCount() {
+        return lastActionTicks.size();
+    }
+
     void clear() {
         lastActionTicks.clear();
     }

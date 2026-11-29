@@ -331,6 +331,12 @@ public final class ResidentBehaviorService {
                 .filter(record -> record.type() == NpcType.RESIDENT)
                 .sorted(java.util.Comparator.comparing(record -> record.id().toString()))
                 .toList();
+        Set<NpcId> activeResidentIds = residents.stream()
+                .map(NpcRecord::id)
+                .collect(java.util.stream.Collectors.toSet());
+        cache.keySet().retainAll(activeResidentIds);
+        profileCache.keySet().retainAll(activeResidentIds);
+        workActions.retainResidents(activeResidentIds);
         cursor = residents.isEmpty() ? 0 : Math.floorMod(cursor, residents.size());
         if (needsCycleActive) {
             needsQueue = residents.stream()
