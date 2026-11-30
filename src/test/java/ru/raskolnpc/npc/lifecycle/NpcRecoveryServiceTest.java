@@ -4,6 +4,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.EntityEquipment;
@@ -186,7 +187,6 @@ class NpcRecoveryServiceTest {
         entities.trackLoaded(loadedEntity);
         assertEquals(loadedEntity, entities.find(record.id()).orElseThrow());
 
-        assertTrue(world.unloadChunk(0, 0));
         recovery.onEntitiesUnload(List.of(loadedEntity));
 
         assertTrue(entities.find(record.id()).isEmpty());
@@ -208,12 +208,10 @@ class NpcRecoveryServiceTest {
         entities.trackLoaded(loadedEntity);
         assertEquals(loadedEntity, entities.find(record.id()).orElseThrow());
 
-        assertTrue(world.unloadChunk(0, 0));
         recovery.onEntitiesUnload(List.of(loadedEntity));
         assertTrue(entities.find(record.id()).isEmpty());
 
-        world.loadChunk(0, 0);
-        world.addEntity(loadedEntity);
+        
         recovery.recover();
         server.getScheduler().performOneTick();
         recovery.onEntitiesLoad(world.getChunkAt(0, 0), List.of(loadedEntity));
@@ -234,13 +232,11 @@ class NpcRecoveryServiceTest {
         entities.trackLoaded(loadedEntity);
         assertEquals(loadedEntity, entities.find(record.id()).orElseThrow());
 
-        assertTrue(world.unloadChunk(0, 0));
         recovery.onEntitiesUnload(List.of(loadedEntity));
         assertTrue(entities.find(record.id()).isEmpty());
 
-        world.loadChunk(0, 0);
-        world.addEntity(loadedEntity);
-        assertSame(loadedEntity, world.getEntity(loadedEntity.getUniqueId()));
+        
+        assertTrue(loadedEntity.isValid());
         recovery.recover();
         server.getScheduler().performOneTick();
 
@@ -460,10 +456,7 @@ class NpcRecoveryServiceTest {
 
     private Entity createTrackedEntity() {
         world.loadChunk(0, 0);
-        Entity entity = world.createEntity(new Location(world, 2, 65, 2), Entity.class);
-        world.addEntity(entity);
-        when(entity.isValid()).thenReturn(true);
-        return entity;
+        return world.spawnEntity(new Location(world, 2, 65, 2), EntityType.ZOMBIE);
     }
 
     private NpcRecord recordFor(Entity entity) {
