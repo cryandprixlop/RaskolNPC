@@ -77,7 +77,7 @@ class GuardOrderControllerTest {
         when(repository.findAll()).thenReturn(CompletableFuture.completedFuture(List.of(order)));
         GuardOrderService persistedOrders = new GuardOrderService(registry, repository);
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, persistedOrders, 4, 0.6);
+                createController(plugin, registry, entities, persistedOrders, 4, 0.6);
 
         controller.start().join();
         server.getScheduler().performTicks(20);
@@ -94,7 +94,7 @@ class GuardOrderControllerTest {
                 new IllegalStateException("SQLite unavailable")));
         GuardOrderService failingOrders = new GuardOrderService(registry, repository);
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, failingOrders, 4, 0.6);
+                createController(plugin, registry, entities, failingOrders, 4, 0.6);
 
         CompletableFuture<Void> started = controller.start();
 
@@ -112,7 +112,7 @@ class GuardOrderControllerTest {
         assertEquals(1, orders.loadAll().join());
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
@@ -133,7 +133,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         assertFalse(world.isChunkLoaded(2, 0));
@@ -154,7 +154,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         verify(entity, never()).teleport(any(Location.class));
@@ -171,7 +171,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
@@ -210,7 +210,7 @@ class GuardOrderControllerTest {
 
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.tick();
 
@@ -251,7 +251,7 @@ class GuardOrderControllerTest {
 
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.setTerritoryAccess((location, nationId) ->
                 "nation".equals(nationId) && location.getZ() < 1.0);
@@ -296,7 +296,7 @@ class GuardOrderControllerTest {
 
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.tick();
 
@@ -330,7 +330,7 @@ class GuardOrderControllerTest {
 
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.tick();
 
@@ -368,7 +368,7 @@ class GuardOrderControllerTest {
 
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.tick();
 
@@ -397,7 +397,7 @@ class GuardOrderControllerTest {
 
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6);
         controller.setPursuitPolicy(policy, 8.0, player ->
                 Optional.of(new RelationshipPolicy.Subject(
@@ -443,7 +443,7 @@ class GuardOrderControllerTest {
                 new java.util.concurrent.atomic.AtomicReference<>(
                         RelationshipPolicy.DiplomacyRelation.HOSTILE);
         RelationshipPolicy policy = new RelationshipPolicy((first, second) -> relation.get());
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
 
         controller.tick();
@@ -492,7 +492,7 @@ class GuardOrderControllerTest {
                 new java.util.concurrent.atomic.AtomicReference<>(
                         RelationshipPolicy.DiplomacyRelation.HOSTILE);
         RelationshipPolicy policy = new RelationshipPolicy((first, second) -> relation.get());
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
 
         controller.tick();
@@ -530,7 +530,7 @@ class GuardOrderControllerTest {
 
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.tick();
 
@@ -548,7 +548,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.setTerritoryAccess((location, nationId) -> {
             throw new IllegalStateException("Towny lookup unavailable");
         });
@@ -568,7 +568,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         verify(entity, never()).teleport(any(Location.class));
@@ -585,7 +585,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
@@ -606,7 +606,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.setTerritoryAccess((location, nationId) ->
                 "nation".equals(nationId) && Math.abs(location.getZ() - 0.5) < 0.05);
 
@@ -631,7 +631,7 @@ class GuardOrderControllerTest {
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> { throw new IllegalStateException("Diplomacy unavailable"); });
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
+                createController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
 
         assertDoesNotThrow(controller::tick);
         verify(entity, never()).teleport(any(Location.class));
@@ -648,7 +648,7 @@ class GuardOrderControllerTest {
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
+                createController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.setPursuitPolicy(policy, 8.0, player -> {
             throw new IllegalStateException("Towny membership unavailable");
         });
@@ -673,7 +673,7 @@ class GuardOrderControllerTest {
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> { throw new NoSuchMethodError("Towny API mismatch"); });
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
+                createController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
 
         assertDoesNotThrow(controller::tick);
         verify(entity, never()).teleport(any(Location.class));
@@ -690,7 +690,7 @@ class GuardOrderControllerTest {
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
+                createController(plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.setPursuitPolicy(policy, 8.0, player -> {
             throw new NoSuchMethodError("Towny membership API mismatch");
         });
@@ -709,7 +709,7 @@ class GuardOrderControllerTest {
         orders.loadAll().join();
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.setTerritoryAccess((location, nationId) -> {
             throw new NoSuchMethodError("Territory API mismatch");
         });
@@ -749,7 +749,7 @@ class GuardOrderControllerTest {
                         new RelationshipPolicy.Subject(UUID.randomUUID(), "enemy-town", "enemy-nation")));
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.setPursuitPolicy(policy, 8.0, player -> subject.get());
 
@@ -794,7 +794,7 @@ class GuardOrderControllerTest {
                         new RelationshipPolicy.Subject(UUID.randomUUID(), "enemy-town", "enemy-nation")));
         RelationshipPolicy policy = new RelationshipPolicy(
                 (first, second) -> RelationshipPolicy.DiplomacyRelation.HOSTILE);
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.setPursuitPolicy(policy, 8.0, player -> subject.get());
 
@@ -840,7 +840,7 @@ class GuardOrderControllerTest {
                 new java.util.concurrent.atomic.AtomicReference<>(
                         RelationshipPolicy.DiplomacyRelation.HOSTILE);
         RelationshipPolicy policy = new RelationshipPolicy((first, second) -> relation.get());
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6, policy, 8.0);
         controller.setPursuitPolicy(policy, 8.0, player ->
                 Optional.of(new RelationshipPolicy.Subject(
@@ -868,7 +868,7 @@ class GuardOrderControllerTest {
         when(morale.isRetreating(guard.id())).thenReturn(true);
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.setMoraleService(morale);
 
         controller.tick();
@@ -892,7 +892,7 @@ class GuardOrderControllerTest {
         when(entities.find(guard.id())).thenReturn(Optional.of(staleGuard));
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         verify(staleGuard, never()).teleport(any(Location.class));
@@ -903,10 +903,34 @@ class GuardOrderControllerTest {
         registry.put(guard.withState(ru.raskolnpc.npc.model.NpcState.INACTIVE));
 
         GuardOrderController controller =
-                new GuardOrderController(plugin, registry, entities, orders, 4, 0.6);
+                createController(plugin, registry, entities, orders, 4, 0.6);
         controller.tick();
 
         verify(entity, never()).teleport(any(Location.class));
+    }
+
+    private GuardOrderController createController(org.bukkit.plugin.Plugin plugin,
+            NpcRegistry registry, NpcEntityManager entities, GuardOrderService orders,
+            int batchSize, double movementStep) {
+        GuardOrderController controller = new GuardOrderController(
+                plugin, registry, entities, orders, batchSize, movementStep);
+        controller.setPassabilityCheck(this::isPassableForTest);
+        return controller;
+    }
+
+    private GuardOrderController createController(org.bukkit.plugin.Plugin plugin,
+            NpcRegistry registry, NpcEntityManager entities, GuardOrderService orders,
+            int batchSize, double movementStep, RelationshipPolicy relationships,
+            double maxPursuitDistance) {
+        GuardOrderController controller = new GuardOrderController(plugin, registry, entities,
+                orders, batchSize, movementStep, relationships, maxPursuitDistance);
+        controller.setPassabilityCheck(this::isPassableForTest);
+        return controller;
+    }
+
+    private boolean isPassableForTest(Location location) {
+        return location.getBlock().getType().isAir()
+                && location.clone().add(0, 1, 0).getBlock().getType().isAir();
     }
 
     private void registerActiveHostile(NpcRecord record, LivingEntity entity) {
