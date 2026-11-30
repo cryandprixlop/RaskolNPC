@@ -86,7 +86,7 @@ Guard morale is stored in SQLite independently of the spawned entity and survive
 
 Guard equipment uses Minecraft's native item durability. A successful direct melee hit by a registered guard reduces the main-hand damageable item's durability by `guards.equipment.weapon-wear-per-hit` (default 1). When a registered guard receives positive damage, each equipped damageable armor piece loses `guards.equipment.armor-wear-per-hit` durability (default 1). Non-damageable items, empty slots, projectile weapons, and non-guard entities are not modified by the weapon-wear handler. Items break at their material's normal maximum durability and are removed from the equipment slot. Set either wear value to 0 to disable that wear type.
 
-Durability is stored by Minecraft with the entity's equipment data, rather than duplicated in the plugin database. It therefore follows normal entity/chunk persistence across unloads and restarts. This feature currently handles durability loss and breakage only; repair costs, blacksmith/healer NPC interactions, and player-facing repair commands remain future work.
+Durability is stored by Minecraft with the entity's equipment data, rather than duplicated in the plugin database. It therefore follows normal entity/chunk persistence across unloads and restarts. Material-based repair is available through the guarded player command below. Residents with the BLACKSMITH profession can also show clickable repair actions for eligible nearby guards; those actions invoke the same permission-checked command and do not bypass its distance or material-cost checks. Dedicated repair menus, Towny-bank payments, healer NPCs, and repair-station progression remain future work.
 
 
 ## Equipment repair
