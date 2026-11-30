@@ -18,6 +18,7 @@ import ru.raskolnpc.npc.registry.NpcRegistry;
 
 import java.util.Map;
 import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -39,6 +40,7 @@ public final class GuardOrderController {
     private GuardSquadService squadService;
     private GuardMoraleService moraleService;
     private BiPredicate<Location, String> territoryAccess = (location, nationId) -> true;
+    private Predicate<Location> passabilityCheck = this::isPassableOnServer;
     private final Map<ru.raskolnpc.npc.model.NpcId, Integer> patrolIndices =
             new ConcurrentHashMap<>();
     private BukkitTask task;
@@ -357,10 +359,17 @@ public final class GuardOrderController {
         }
     }
 
+    void setPassabilityCheck(Predicate<Location> passabilityCheck) {
+        this.passabilityCheck = Objects.requireNonNull(passabilityCheck, "passabilityCheck");
+    }
+
     private boolean isPassableStep(Location location) {
+        return passabilityCheck.test(location);
+    }
+
+    private boolean isPassableOnServer(Location location) {
         return location.getBlock().isPassable()
                 && location.clone().add(0, 1, 0).getBlock().isPassable();
-
     }
 
     private void requireMainThread() {
