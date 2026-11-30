@@ -423,12 +423,16 @@ class SqliteResidentQuestRepositoryTest {
     private record BatchSeed(String id, int amount, String quality, long createdAt) { }
 
     private void replaceStockBatches(NpcRecord resident, String material, List<BatchSeed> seeds) {
+        // Resolve repository state before entering the database worker. Calling
+        // another async repository method from inside this transaction deadlocks
+        // when the DatabaseManager has a single worker thread.
+        String profession = residentProfession(resident).name();
         database.transaction(connection -> {
             try (var delete = connection.prepareStatement("""
                     DELETE FROM resident_business_stock_batches
                     WHERE business_id = 'town:town' AND profession = ? AND material = ?
                     """)) {
-                delete.setString(1, residentProfession(resident).name());
+                delete.setString(1, profession);
                 delete.setString(2, material);
                 delete.executeUpdate();
             }
@@ -440,7 +444,7 @@ class SqliteResidentQuestRepositoryTest {
                     """)) {
                 for (BatchSeed seed : seeds) {
                     insert.setString(1, seed.id());
-                    insert.setString(2, residentProfession(resident).name());
+                    insert.setString(2, profession);
                     insert.setString(3, material);
                     insert.setInt(4, seed.amount());
                     insert.setString(5, seed.quality());
