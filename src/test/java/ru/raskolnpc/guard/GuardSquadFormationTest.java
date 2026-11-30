@@ -96,7 +96,7 @@ class GuardSquadFormationTest {
         GuardSquadService squads = mock(GuardSquadService.class);
         when(squads.formationTarget(eq(guard.id()), any(Location.class), eq(GuardOrder.Type.PATROL)))
                 .thenReturn(new Location(world, 0.5, 64, 8.5));
-        GuardOrderController controller = new GuardOrderController(
+        GuardOrderController controller = createController(
                 plugin, registry, entities, orders, 4, 0.6);
         controller.setSquadService(squads);
 
@@ -107,6 +107,17 @@ class GuardSquadFormationTest {
         verify(entity).teleport(destination.capture());
         assertTrue(destination.getValue().getZ() > origin.getZ());
         assertEquals(origin.getX(), destination.getValue().getX(), 0.001);
+    }
+
+    private GuardOrderController createController(org.bukkit.plugin.Plugin plugin,
+            NpcRegistry registry, NpcEntityManager entities, GuardOrderService orders,
+            int batchSize, double movementStep) {
+        GuardOrderController controller = new GuardOrderController(
+                plugin, registry, entities, orders, batchSize, movementStep);
+        controller.setPassabilityCheck(location ->
+                location.getBlock().getType().isAir()
+                        && location.clone().add(0, 1, 0).getBlock().getType().isAir());
+        return controller;
     }
 
     private NpcId id(long leastSignificantBits) {
