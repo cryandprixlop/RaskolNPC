@@ -425,35 +425,57 @@ public final class RaskolNPC extends JavaPlugin {
                                             return;
                                         }
                                         npcLifecycleService.markReady();
-                                        residentBehaviorService.start();
-                                        guardSquadService.refreshMemberships()
-                                                .thenCompose(squadLoadResult -> guardOrderController.start())
-                                                .whenComplete((started, orderError) -> {
+                                        residentBehaviorService.start().whenComplete((residentStarted, residentError) -> {
                                             if (!isEnabled()) return;
                                             scheduleStartupStep(() -> {
                                                 if (!isEnabled()) return;
-                                                if (orderError != null) {
+                                                if (residentError != null) {
                                                     disableAfterStartupFailure(
-                                                            "RaskolNPC could not restore persisted guard orders and squad membership.",
-                                                            orderError);
+                                                            "RaskolNPC could not initialize resident behavior data.",
+                                                            residentError);
                                                     return;
                                                 }
-                                                guardMoraleService.start();
-                                                guardEquipmentWearService.start();
-                                                guardCombatController.start();
-                                                if (availableGuardRentEconomy != null) {
-                                                    try {
-                                                        guardRentService.start();
-                                                    } catch (RuntimeException startError) {
-                                                        disableAfterStartupFailure(
-                                                                "RaskolNPC could not start guard rent collection.",
-                                                                startError);
-                                                        return;
-                                                    }
-                                                }
-                                                getLogger().info("RaskolNPC is enabled. Loaded "
-                                                        + records.size()
-                                                        + " NPC record(s); payment, entity, and guard-order recovery completed.");
+                                                guardSquadService.refreshMemberships()
+                                                        .whenComplete((squadLoaded, squadError) -> {
+                                                    if (!isEnabled()) return;
+                                                    scheduleStartupStep(() -> {
+                                                        if (!isEnabled()) return;
+                                                        if (squadError != null) {
+                                                            disableAfterStartupFailure(
+                                                                    "RaskolNPC could not restore persisted guard squad membership.",
+                                                                    squadError);
+                                                            return;
+                                                        }
+                                                        guardOrderController.start().whenComplete((started, orderError) -> {
+                                                            if (!isEnabled()) return;
+                                                            scheduleStartupStep(() -> {
+                                                                if (!isEnabled()) return;
+                                                                if (orderError != null) {
+                                                                    disableAfterStartupFailure(
+                                                                            "RaskolNPC could not restore persisted guard orders.",
+                                                                            orderError);
+                                                                    return;
+                                                                }
+                                                                guardMoraleService.start();
+                                                                guardEquipmentWearService.start();
+                                                                guardCombatController.start();
+                                                                if (availableGuardRentEconomy != null) {
+                                                                    try {
+                                                                        guardRentService.start();
+                                                                    } catch (RuntimeException startError) {
+                                                                        disableAfterStartupFailure(
+                                                                                "RaskolNPC could not start guard rent collection.",
+                                                                                startError);
+                                                                        return;
+                                                                    }
+                                                                }
+                                                                getLogger().info("RaskolNPC is enabled. Loaded "
+                                                                        + records.size()
+                                                                        + " NPC record(s); payment, entity, resident, and guard-order recovery completed.");
+                                                            });
+                                                        });
+                                                    });
+                                                });
                                             });
                                         });
                                     });
