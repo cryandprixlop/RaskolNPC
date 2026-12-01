@@ -167,4 +167,47 @@ class ResidentMovementControllerTest {
         assertThrows(IllegalArgumentException.class, () -> new ResidentMovementController(-0.1));
         assertThrows(IllegalArgumentException.class, () -> new ResidentMovementController(1.6));
     }
+
+    @Test
+    void findsABoundedRouteAroundAMultiBlockObstacle() {
+        World world = mock(World.class);
+        when(world.getUID()).thenReturn(UUID.randomUUID());
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+
+        Block passable = mock(Block.class);
+        when(passable.isPassable()).thenReturn(true);
+        when(passable.getType()).thenReturn(Material.AIR);
+        Block blocked = mock(Block.class);
+        when(blocked.isPassable()).thenReturn(false);
+        when(blocked.getType()).thenReturn(Material.STONE);
+        Block floor = mock(Block.class);
+        when(floor.getType()).thenReturn(Material.STONE);
+
+        when(world.getBlockAt(any(Location.class))).thenAnswer(invocation -> {
+            Location location = invocation.getArgument(0);
+            int x = location.getBlockX();
+            int z = location.getBlockZ();
+            boolean blockedStart = x == 0 && Math.abs(z) <= 1;
+            boolean wall = x == 1 && z >= -2 && z <= 2;
+            return blockedStart || wall ? blocked : passable;
+        });
+        when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(invocation -> {
+            int y = invocation.getArgument(1);
+            return y == 63 ? floor : passable;
+        });
+
+        Entity entity = mock(Entity.class);
+        when(entity.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(entity.getLocation()).thenReturn(new Location(world, 0, 64, 0));
+        when(entity.teleport(any(Location.class))).thenReturn(true);
+
+        assertTrue(new ResidentMovementController(0.8).moveTowards(
+                entity, new Location(world, 5, 64, 0)));
+
+        ArgumentCaptor<Location> movedTo = ArgumentCaptor.forClass(Location.class);
+        verify(entity).teleport(movedTo.capture());
+        assertNotEquals(0.0, movedTo.getValue().getZ(), 0.0001,
+                "The route should begin by leaving the blocked corridor.");
+    }
+
 }

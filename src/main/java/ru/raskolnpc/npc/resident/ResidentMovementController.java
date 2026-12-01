@@ -6,16 +6,53 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Moves AI-disabled resident entities in small, collision-checked teleport steps.
- * If the direct step is blocked, it tries two small side steps instead of
- * repeatedly pushing the resident into the same obstacle. All methods run on
- * the Bukkit primary thread and never load chunks.
+ * A bounded local BFS is used only when direct and lateral movement are blocked.
+ * All world access stays on the caller thread and never loads chunks.
  */
 public final class ResidentMovementController {
+    private static final int MAX_SEARCH_NODES = 96;
+    private static final int MAX_SEARCH_RADIUS = 8;
+    private static final int[][] DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+    private static final class SearchNode {
+        private final int x;
+        private final int z;
+        private final long key;
+
+        private SearchNode(int x, int z) {
+            this.x = x;
+            this.z = z;
+            this.key = key(x, z);
+        }
+    }
+
+    private static final class CachedRoute {
+        private final UUID worldId;
+        private final int targetX;
+        private final int targetZ;
+        private final List<Location> waypoints;
+        private int index;
+
+        private CachedRoute(UUID worldId, int targetX, int targetZ, List<Location> waypoints) {
+            this.worldId = worldId;
+            this.targetX = targetX;
+            this.targetZ = targetZ;
+            this.waypoints = waypoints;
+        }
+    }
+
     private final double stepSize;
+    private final Map<UUID, CachedRoute> routes = new HashMap<>();
 
     public ResidentMovementController(double stepSize) {
         if (!Double.isFinite(stepSize) || stepSize <= 0.0 || stepSize > 1.5) {
@@ -24,10 +61,7 @@ public final class ResidentMovementController {
         this.stepSize = stepSize;
     }
 
-    /**
-     * Advances an entity toward a destination without loading chunks or enabling AI.
-     * Returns true once the entity is within the arrival radius.
-     */
+    /** Advances an entity toward a destination without loading chunks or enabling AI. */
     public boolean moveTowards(Entity entity, Location destination) {
         Objects.requireNonNull(entity, "entity");
         Objects.requireNonNull(destination, "destination");
@@ -35,34 +69,148 @@ public final class ResidentMovementController {
         World world = current.getWorld();
         if (world == null || destination.getWorld() == null
                 || !world.getUID().equals(destination.getWorld().getUID())) {
+            routes.remove(entity.getUniqueId());
             return false;
         }
-        if (Math.abs(destination.getY() - current.getY()) > 1.0) return false;
+        if (Math.abs(destination.getY() - current.getY()) > 1.0) {
+            routes.remove(entity.getUniqueId());
+            return false;
+        }
 
         double dx = destination.getX() - current.getX();
         double dz = destination.getZ() - current.getZ();
         double distance = Math.sqrt(dx * dx + dz * dz);
-        if (distance <= 0.35) return true;
+        if (distance <= 0.35) {
+            routes.remove(entity.getUniqueId());
+            return true;
+        }
 
         double directionX = dx / distance;
         double directionZ = dz / distance;
         double travel = Math.min(stepSize, distance);
         Location direct = step(current, directionX * travel, directionZ * travel);
-        if (isSafeStep(world, direct)) return entity.teleport(direct);
+        if (isSafeStep(world, direct)) {
+            routes.remove(entity.getUniqueId());
+            return entity.teleport(direct);
+        }
 
-        // A short lateral detour helps pass single-block obstructions without
-        // introducing pathfinding, extra tasks, or chunk-loading side effects.
+        // Preserve the cheap single-obstacle sidestep before invoking route search.
         double forward = Math.min(travel, stepSize * 0.5);
         double lateral = Math.min(stepSize, 0.75);
         Location left = step(current,
                 directionX * forward - directionZ * lateral,
                 directionZ * forward + directionX * lateral);
-        if (isSafeStep(world, left) && entity.teleport(left)) return true;
+        if (isSafeStep(world, left) && entity.teleport(left)) {
+            routes.remove(entity.getUniqueId());
+            return true;
+        }
 
         Location right = step(current,
                 directionX * forward + directionZ * lateral,
                 directionZ * forward - directionX * lateral);
-        return isSafeStep(world, right) && entity.teleport(right);
+        if (isSafeStep(world, right) && entity.teleport(right)) {
+            routes.remove(entity.getUniqueId());
+            return true;
+        }
+
+        return followOrFindRoute(entity, current, destination, world);
+    }
+
+    private boolean followOrFindRoute(Entity entity, Location current,
+                                      Location destination, World world) {
+        UUID entityId = entity.getUniqueId();
+        int targetX = destination.getBlockX();
+        int targetZ = destination.getBlockZ();
+        CachedRoute route = routes.get(entityId);
+        if (route == null || !route.worldId.equals(world.getUID())
+                || route.targetX != targetX || route.targetZ != targetZ) {
+            route = findRoute(current, destination, world);
+            if (route == null) {
+                routes.remove(entityId);
+                return false;
+            }
+            routes.put(entityId, route);
+        }
+
+        while (route.index < route.waypoints.size()) {
+            Location waypoint = route.waypoints.get(route.index);
+            double wx = waypoint.getX() - current.getX();
+            double wz = waypoint.getZ() - current.getZ();
+            double distance = Math.sqrt(wx * wx + wz * wz);
+            if (distance <= 0.25) {
+                route.index++;
+                continue;
+            }
+            Location next = step(current,
+                    wx / distance * Math.min(stepSize, distance),
+                    wz / distance * Math.min(stepSize, distance));
+            if (!isSafeStep(world, next)) {
+                routes.remove(entityId);
+                return false;
+            }
+            boolean moved = entity.teleport(next);
+            if (!moved) routes.remove(entityId);
+            return moved;
+        }
+        routes.remove(entityId);
+        return false;
+    }
+
+    /** Searches at most MAX_SEARCH_NODES cells and never reads an unloaded chunk. */
+    private CachedRoute findRoute(Location current, Location destination, World world) {
+        int startX = current.getBlockX();
+        int startZ = current.getBlockZ();
+        int targetX = destination.getBlockX();
+        int targetZ = destination.getBlockZ();
+        SearchNode start = new SearchNode(startX, startZ);
+        ArrayDeque<SearchNode> queue = new ArrayDeque<>();
+        Map<Long, Long> parents = new HashMap<>();
+        queue.add(start);
+        parents.put(start.key, start.key);
+        SearchNode found = null;
+        int inspected = 0;
+
+        while (!queue.isEmpty() && inspected < MAX_SEARCH_NODES) {
+            SearchNode node = queue.removeFirst();
+            inspected++;
+            if (node.x == targetX && node.z == targetZ) {
+                found = node;
+                break;
+            }
+            for (int[] direction : DIRECTIONS) {
+                int nextX = node.x + direction[0];
+                int nextZ = node.z + direction[1];
+                if (Math.abs(nextX - startX) > MAX_SEARCH_RADIUS
+                        || Math.abs(nextZ - startZ) > MAX_SEARCH_RADIUS) continue;
+                long nextKey = key(nextX, nextZ);
+                if (parents.containsKey(nextKey)) continue;
+                Location candidate = new Location(world, nextX + 0.5,
+                        current.getY(), nextZ + 0.5, current.getYaw(), current.getPitch());
+                if (!isSafeStep(world, candidate)) continue;
+                parents.put(nextKey, node.key);
+                queue.addLast(new SearchNode(nextX, nextZ));
+            }
+        }
+        if (found == null) return null;
+
+        List<Location> reversed = new ArrayList<>();
+        long cursor = found.key;
+        while (cursor != start.key) {
+            int x = (int) (cursor >> 32);
+            int z = (int) cursor;
+            reversed.add(new Location(world, x + 0.5, current.getY(), z + 0.5,
+                    current.getYaw(), current.getPitch()));
+            Long parent = parents.get(cursor);
+            if (parent == null || parent == cursor) return null;
+            cursor = parent;
+        }
+        java.util.Collections.reverse(reversed);
+        if (reversed.isEmpty()) return null;
+        return new CachedRoute(world.getUID(), targetX, targetZ, reversed);
+    }
+
+    private static long key(int x, int z) {
+        return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
     private static Location step(Location current, double dx, double dz) {
@@ -94,5 +242,15 @@ public final class ResidentMovementController {
                     POWDER_SNOW, CAMPFIRE, SOUL_CAMPFIRE, WITHER_ROSE, POINTED_DRIPSTONE -> true;
             default -> false;
         };
+    }
+
+    /** Drops cached routes for residents no longer present in the active roster. */
+    public void retainEntities(java.util.Set<UUID> activeEntityIds) {
+        routes.keySet().retainAll(activeEntityIds);
+    }
+
+    /** Clears all route state during service shutdown. */
+    public void clear() {
+        routes.clear();
     }
 }
