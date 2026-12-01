@@ -25,6 +25,8 @@ public final class NpcEntityManager {
     private final Map<NpcId, UUID> liveEntities = new ConcurrentHashMap<>();
     private final Map<NpcId, PendingEntityBinding> pendingEntityBindings =
             new ConcurrentHashMap<>();
+    private final Map<NpcId, CompletableFuture<Boolean>> pendingEntityBindingWrites =
+            new ConcurrentHashMap<>();
     private final Map<NpcId, CompletableFuture<Void>> locationWriteTails =
             new ConcurrentHashMap<>();
 
@@ -67,7 +69,9 @@ public final class NpcEntityManager {
         }
 
         CompletableFuture<NpcRecord> result = new CompletableFuture<>();
-        repository.update(boundRecord).whenComplete((updated, error) -> {
+        CompletableFuture<Boolean> bindingWrite = repository.update(boundRecord);
+        pendingEntityBindingWrites.put(record.id(), bindingWrite);
+        bindingWrite.whenComplete((updated, error) -> {
             if (!plugin.isEnabled()) {
                 result.completeExceptionally(new IllegalStateException(
                         "Plugin was disabled before NPC entity binding completed."));
@@ -222,7 +226,9 @@ public final class NpcEntityManager {
             NpcSpawnLocation initialLocation = NpcSpawnLocation.from(entity.getLocation());
             NpcRecord repaired = record.withEntityBinding(actual, initialLocation);
             pendingEntityBindings.put(id, new PendingEntityBinding(actual, initialLocation));
-            repository.update(repaired).whenComplete((updated, error) -> {
+            CompletableFuture<Boolean> bindingWrite = repository.update(repaired);
+        pendingEntityBindingWrites.put(id, bindingWrite);
+        bindingWrite.whenComplete((updated, error) -> {
                 if (!plugin.isEnabled()) return;
                 try {
                     Bukkit.getScheduler().runTask(plugin, () -> {
@@ -312,6 +318,7 @@ public final class NpcEntityManager {
 
     private CompletableFuture<NpcRecord> completePendingBinding(
             NpcId id, UUID entityUuid, NpcRecord boundRecord) {
+        pendingEntityBindingWrites.remove(id);
         PendingEntityBinding pending = pendingEntityBindings.remove(id);
         NpcSpawnLocation latestLocation = pending != null
                 && pending.entityUuid().equals(entityUuid)
@@ -349,8 +356,11 @@ public final class NpcEntityManager {
     }
 
     private void clearPendingBinding(NpcId id, UUID entityUuid) {
-        pendingEntityBindings.computeIfPresent(id, (ignored, pending) ->
-                pending.entityUuid().equals(entityUuid) ? null : pending);
+        pendingEntityBindings.computeIfPresent(id, (ignored, pending) -> {
+            if (!pending.entityUuid().equals(entityUuid)) return pending;
+            pendingEntityBindingWrites.remove(id);
+            return null;
+        });
     }
 
     public void untrack(Entity entity) {
@@ -379,9 +389,25 @@ public final class NpcEntityManager {
             NpcSpawnLocation location = NpcSpawnLocation.from(entity.getLocation());
             PendingEntityBinding pending = pendingEntityBindings.get(id);
             if (pending != null && pending.entityUuid().equals(entityUuid)) {
-                pendingEntityBindings.computeIfPresent(id, (ignored, current) ->
-                        current.entityUuid().equals(entityUuid)
-                                ? new PendingEntityBinding(entityUuid, location) : current);
+                pendingEntityBindings.remove(id, pending);
+                CompletableFuture<Boolean> bindingWrite = pendingEntityBindingWrites.get(id);
+                if (bindingWrite == null) {
+                    writes.add(CompletableFuture.failedFuture(new NpcEntityException(
+                            "Initial entity binding is unavailable during shutdown for NPC " + id)));
+                    continue;
+                }
+                writes.add(bindingWrite.thenCompose(bound -> {
+                    if (!Boolean.TRUE.equals(bound)) {
+                        return CompletableFuture.failedFuture(new NpcEntityException(
+                                "Initial entity binding failed during shutdown for NPC " + id));
+                    }
+                    return persistLocationInOrder(id, entityUuid, location);
+                }).thenAccept(updated -> {
+                    if (!Boolean.TRUE.equals(updated)) {
+                        throw new java.util.concurrent.CompletionException(
+                                new NpcEntityException("Could not persist shutdown location for NPC " + id));
+                    }
+                }));
                 continue;
             }
 
