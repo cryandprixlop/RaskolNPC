@@ -6,17 +6,17 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.UUID;
 
 /**
  * Moves AI-disabled resident entities in small, collision-checked teleport steps.
- * A bounded local BFS is used only when direct and lateral movement are blocked.
+ * A bounded local A* search is used only when direct and lateral movement are blocked.
  * All world access stays on the caller thread and never loads chunks.
  */
 public final class ResidentMovementController {
@@ -28,11 +28,15 @@ public final class ResidentMovementController {
         private final int x;
         private final int z;
         private final long key;
+        private final int steps;
+        private final int score;
 
-        private SearchNode(int x, int z) {
+        private SearchNode(int x, int z, int steps, int targetX, int targetZ) {
             this.x = x;
             this.z = z;
             this.key = key(x, z);
+            this.steps = steps;
+            this.score = steps + Math.abs(targetX - x) + Math.abs(targetZ - z);
         }
     }
 
@@ -156,22 +160,27 @@ public final class ResidentMovementController {
         return false;
     }
 
-    /** Searches at most MAX_SEARCH_NODES cells and never reads an unloaded chunk. */
+    /** Inspects at most MAX_SEARCH_NODES cells and never reads an unloaded chunk. */
     private CachedRoute findRoute(Location current, Location destination, World world) {
         int startX = current.getBlockX();
         int startZ = current.getBlockZ();
         int targetX = destination.getBlockX();
         int targetZ = destination.getBlockZ();
-        SearchNode start = new SearchNode(startX, startZ);
-        ArrayDeque<SearchNode> queue = new ArrayDeque<>();
+        PriorityQueue<SearchNode> open = new PriorityQueue<>(
+                java.util.Comparator.comparingInt((SearchNode node) -> node.score)
+                        .thenComparingInt(node -> node.steps));
         Map<Long, Long> parents = new HashMap<>();
-        queue.add(start);
+        Map<Long, Integer> costs = new HashMap<>();
+        SearchNode start = new SearchNode(startX, startZ, 0, targetX, targetZ);
+        open.add(start);
         parents.put(start.key, start.key);
+        costs.put(start.key, 0);
         SearchNode found = null;
         int inspected = 0;
 
-        while (!queue.isEmpty() && inspected < MAX_SEARCH_NODES) {
-            SearchNode node = queue.removeFirst();
+        while (!open.isEmpty() && inspected < MAX_SEARCH_NODES) {
+            SearchNode node = open.remove();
+            if (node.steps != costs.getOrDefault(node.key, Integer.MAX_VALUE)) continue;
             inspected++;
             if (node.x == targetX && node.z == targetZ) {
                 found = node;
@@ -183,12 +192,14 @@ public final class ResidentMovementController {
                 if (Math.abs(nextX - startX) > MAX_SEARCH_RADIUS
                         || Math.abs(nextZ - startZ) > MAX_SEARCH_RADIUS) continue;
                 long nextKey = key(nextX, nextZ);
-                if (parents.containsKey(nextKey)) continue;
+                int nextCost = node.steps + 1;
+                if (nextCost >= costs.getOrDefault(nextKey, Integer.MAX_VALUE)) continue;
                 Location candidate = new Location(world, nextX + 0.5,
                         current.getY(), nextZ + 0.5, current.getYaw(), current.getPitch());
                 if (!isSafeStep(world, candidate)) continue;
                 parents.put(nextKey, node.key);
-                queue.addLast(new SearchNode(nextX, nextZ));
+                costs.put(nextKey, nextCost);
+                open.add(new SearchNode(nextX, nextZ, nextCost, targetX, targetZ));
             }
         }
         if (found == null) return null;
