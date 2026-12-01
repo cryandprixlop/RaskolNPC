@@ -358,6 +358,43 @@ public final class NpcEntityManager {
         tagger.read(entity).ifPresent(id -> liveEntities.remove(id, entity.getUniqueId()));
     }
 
+    /**
+     * Persists the latest locations of currently tracked entities before plugin shutdown.
+     * Writes are serialized behind any earlier unload-location write for the same NPC.
+     * Entities whose initial UUID binding is still pending retain the latest location in
+     * the pending binding record; their initial binding write remains responsible for it.
+     */
+    public CompletableFuture<Void> persistLoadedLocations() {
+        requireMainThread();
+        java.util.List<CompletableFuture<Void>> writes = new java.util.ArrayList<>();
+        for (Map.Entry<NpcId, UUID> entry : liveEntities.entrySet()) {
+            NpcId id = entry.getKey();
+            UUID entityUuid = entry.getValue();
+            Entity entity = findLoadedEntity(entityUuid).orElse(null);
+            if (entity == null || !entity.isValid()) continue;
+
+            NpcRecord record = registry.get(id).orElse(null);
+            if (record == null || !entityUuid.equals(record.entityUuid())) continue;
+
+            NpcSpawnLocation location = NpcSpawnLocation.from(entity.getLocation());
+            PendingEntityBinding pending = pendingEntityBindings.get(id);
+            if (pending != null && pending.entityUuid().equals(entityUuid)) {
+                pendingEntityBindings.computeIfPresent(id, (ignored, current) ->
+                        current.entityUuid().equals(entityUuid)
+                                ? new PendingEntityBinding(entityUuid, location) : current);
+                continue;
+            }
+
+            writes.add(persistLocationInOrder(id, entityUuid, location).thenAccept(updated -> {
+                if (!Boolean.TRUE.equals(updated)) {
+                    throw new java.util.concurrent.CompletionException(
+                            new NpcEntityException("Could not persist shutdown location for NPC " + id));
+                }
+            }));
+        }
+        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new));
+    }
+
     public void clear() {
         requireMainThread();
         for (UUID entityId : liveEntities.values()) {
