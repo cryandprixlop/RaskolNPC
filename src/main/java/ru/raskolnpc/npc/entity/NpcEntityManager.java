@@ -91,14 +91,33 @@ public final class NpcEntityManager {
                                         + record.id() + ": " + detail));
                         return;
                     }
+                    if (!isSpawnedEntityAvailable(entity)) {
+                        failMissingSpawn(record.id(), entity,
+                                "The entity disappeared before its binding was finalized.", result);
+                        return;
+                    }
                     completePendingBinding(record.id(), entity.getUniqueId(), boundRecord)
                             .whenComplete((completed, persistError) -> {
                                 if (persistError != null) {
                                     result.completeExceptionally(new NpcEntityException(
                                             "Could not persist the latest location for NPC "
                                                     + record.id() + ": " + persistError.getMessage()));
-                                } else {
-                                    result.complete(completed);
+                                    return;
+                                }
+                                try {
+                                    Bukkit.getScheduler().runTask(plugin, () -> {
+                                        if (!isSpawnedEntityAvailable(entity)) {
+                                            failMissingSpawn(record.id(), entity,
+                                                    "The entity disappeared while its location was persisted.",
+                                                    result);
+                                        } else {
+                                            result.complete(completed);
+                                        }
+                                    });
+                                } catch (RuntimeException schedulingError) {
+                                    result.completeExceptionally(new NpcEntityException(
+                                            "Could not verify spawned entity for NPC " + record.id()
+                                                    + ": " + schedulingError.getMessage()));
                                 }
                             });
                 });
@@ -355,6 +374,25 @@ public final class NpcEntityManager {
         locationWriteTails.put(id, tail);
         tail.whenComplete((ignored, error) -> locationWriteTails.remove(id, tail));
         return write;
+    }
+
+    private boolean isSpawnedEntityAvailable(Entity entity) {
+        if (entity == null || !entity.isValid()) return false;
+        var world = entity.getWorld();
+        return world != null && world.getEntity(entity.getUniqueId()) == entity;
+    }
+
+    private void failMissingSpawn(NpcId id, Entity entity, String reason,
+                                  CompletableFuture<NpcRecord> result) {
+        UUID entityUuid = entity.getUniqueId();
+        if (entity.isValid()) entity.remove();
+        liveEntities.remove(id, entityUuid);
+        clearPendingBinding(id, entityUuid);
+        plugin.getLogger().warning("NPC spawn verification failed for " + id
+                + " (entity " + entityUuid + "): " + reason);
+        result.completeExceptionally(new NpcEntityException(
+                "NPC " + id + " was created in storage, but its world entity disappeared. "
+                        + "Check other plugins' spawn/removal rules and server logs."));
     }
 
     private void clearPendingBinding(NpcId id, UUID entityUuid) {
