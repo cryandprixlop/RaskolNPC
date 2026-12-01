@@ -262,6 +262,7 @@ class NpcRecoveryServiceTest {
         Entity restoredEntity = mock(Entity.class);
         UUID restoredEntityId = UUID.randomUUID();
         when(restoredEntity.getUniqueId()).thenReturn(restoredEntityId);
+        when(restoredEntity.isValid()).thenReturn(true);
         when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
 
         world.loadChunk(10, 10);
@@ -442,6 +443,7 @@ class NpcRecoveryServiceTest {
 
         Entity restoredEntity = mock(Entity.class);
         when(restoredEntity.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(restoredEntity.isValid()).thenReturn(true);
         when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
 
         recovery.onEntityDeath(deadEntity);
