@@ -887,6 +887,20 @@ class GuardOrderControllerTest {
 
     
     @Test
+    void doesNotMoveWhenPassabilityCheckFails() {
+        when(entity.getLocation()).thenReturn(new Location(world, 3.5, 64, 0.5));
+        GuardOrderController controller =
+                createController(plugin, registry, entities, orders, 4, 0.6);
+        controller.setPassabilityCheck(location -> {
+            throw new IllegalStateException("block state unavailable");
+        });
+
+        controller.tick();
+
+        verify(entity, never()).teleport(any(Location.class));
+    }
+
+    @Test
     void doesNotMoveAStaleGuardEntityBinding() {
         LivingEntity staleGuard = mock(LivingEntity.class);
         when(staleGuard.getUniqueId()).thenReturn(UUID.randomUUID());
