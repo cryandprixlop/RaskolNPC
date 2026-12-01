@@ -340,6 +340,7 @@ public final class ResidentBehaviorService {
             Bukkit.getScheduler().cancelTask(taskId);
             taskId = -1;
         }
+        movement.clear();
         cache.clear();
         profileCache.clear();
         workActions.clear();
@@ -365,6 +366,14 @@ public final class ResidentBehaviorService {
                 .collect(java.util.stream.Collectors.toSet());
         cache.keySet().retainAll(activeResidentIds);
         profileCache.keySet().retainAll(activeResidentIds);
+        Set<java.util.UUID> activeEntityIds = new HashSet<>();
+        for (NpcRecord resident : residents) {
+            entities.find(resident.id())
+                    .filter(Entity::isValid)
+                    .map(Entity::getUniqueId)
+                    .ifPresent(activeEntityIds::add);
+        }
+        movement.retainEntities(activeEntityIds);
         workActions.retainResidents(activeResidentIds);
         cursor = residents.isEmpty() ? 0 : Math.floorMod(cursor, residents.size());
         if (needsCycleActive) {
