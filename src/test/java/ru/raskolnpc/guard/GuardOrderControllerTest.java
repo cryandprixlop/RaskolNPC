@@ -113,6 +113,7 @@ class GuardOrderControllerTest {
 
         GuardOrderController controller =
                 createController(plugin, registry, entities, orders, 4, 0.6);
+        controller.setPassabilityCheck(location -> location.getBlockX() != 1);
         controller.tick();
 
         ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
@@ -929,8 +930,9 @@ class GuardOrderControllerTest {
     }
 
     private boolean isPassableForTest(Location location) {
-        return location.getBlock().getType().isAir()
-                && location.clone().add(0, 1, 0).getBlock().getType().isAir();
+        // Movement intent tests do not depend on MockBukkit's incomplete block physics.
+        // The dedicated sidestep test supplies an explicit blocked-step predicate.
+        return true;
     }
 
     private void registerActiveHostile(NpcRecord record, LivingEntity entity) {
