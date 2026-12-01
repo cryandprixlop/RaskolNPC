@@ -8,6 +8,9 @@ import java.io.File;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,6 +32,37 @@ class DatabaseManagerTest {
         CompletionException failure = assertThrows(CompletionException.class,
                 () -> manager.initialize().join());
         assertTrue(failure.getCause().getMessage().contains("closed"));
+    }
+
+    @Test
+    void closeWaitsForAcceptedDatabaseOperationsToDrain() throws Exception {
+        JavaPlugin plugin = mock(JavaPlugin.class);
+        when(plugin.getDataFolder()).thenReturn(
+                new File(temporaryDirectory.toFile(), "drain-data"));
+        DatabaseManager manager = new DatabaseManager(plugin, "drain.db", 1);
+        manager.initialize().join();
+
+        CountDownLatch operationStarted = new CountDownLatch(1);
+        CountDownLatch releaseOperation = new CountDownLatch(1);
+        CompletableFuture<Void> accepted = manager.execute(connection -> {
+            operationStarted.countDown();
+            try {
+                if (!releaseOperation.await(1, TimeUnit.SECONDS)) {
+                    throw new SQLException("Test operation timed out.");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new SQLException("Test operation was interrupted.", interrupted);
+            }
+        });
+
+        assertTrue(operationStarted.await(1, TimeUnit.SECONDS));
+        CompletableFuture<Void> closing = CompletableFuture.runAsync(manager::close);
+        releaseOperation.countDown();
+
+        closing.get(2, TimeUnit.SECONDS);
+        assertDoesNotThrow(accepted::join);
+        assertDoesNotThrow(manager::close);
     }
 
     @Test
