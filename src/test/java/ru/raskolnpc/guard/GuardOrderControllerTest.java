@@ -113,7 +113,6 @@ class GuardOrderControllerTest {
 
         GuardOrderController controller =
                 createController(plugin, registry, entities, orders, 4, 0.6);
-        controller.setPassabilityCheck(location -> location.getBlockX() != 1);
         controller.tick();
 
         ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
@@ -173,6 +172,8 @@ class GuardOrderControllerTest {
 
         GuardOrderController controller =
                 createController(plugin, registry, entities, orders, 4, 0.6);
+        controller.setPassabilityCheck(location -> location.getBlock().getType().isAir()
+                && location.clone().add(0, 1, 0).getBlock().getType().isAir());
         controller.tick();
 
         ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
@@ -417,7 +418,7 @@ class GuardOrderControllerTest {
         LivingEntity hostileEntity = mock(LivingEntity.class);
         NpcRecord hostile = NpcRecord.create(
                 NpcType.GUARD, "Hostile", null, "enemy-town", "enemy-nation", "{}");
-        registry.register(hostile);
+        registerActiveHostile(hostile, hostileEntity);
 
         Location origin = new Location(world, 0.5, 64, 0.5);
         when(guardEntity.isValid()).thenReturn(true);
@@ -466,7 +467,7 @@ class GuardOrderControllerTest {
         LivingEntity hostileEntity = mock(LivingEntity.class);
         NpcRecord hostile = NpcRecord.create(
                 NpcType.GUARD, "Hostile", null, "enemy-town", "enemy-nation", "{}");
-        registry.register(hostile);
+        registerActiveHostile(hostile, hostileEntity);
 
         Location origin = new Location(world, 0.5, 64, 0.5);
         when(guardEntity.isValid()).thenReturn(true);
@@ -608,6 +609,8 @@ class GuardOrderControllerTest {
 
         GuardOrderController controller =
                 createController(plugin, registry, entities, orders, 4, 0.6);
+        controller.setPassabilityCheck(location -> location.getBlock().getType().isAir()
+                && location.clone().add(0, 1, 0).getBlock().getType().isAir());
         controller.setTerritoryAccess((location, nationId) ->
                 "nation".equals(nationId) && Math.abs(location.getZ() - 0.5) < 0.05);
 
