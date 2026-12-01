@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 
@@ -101,32 +102,60 @@ public final class ResidentBehaviorService {
     }
 
     /** Loads behavior data and profession profiles in bulk, then starts one shared timer. */
-    public void start() {
-        if (!loading.compareAndSet(false, true)) return;
+    public CompletableFuture<Void> start() {
+        if (!loading.compareAndSet(false, true)) {
+            return taskId == -1
+                    ? CompletableFuture.failedFuture(
+                            new IllegalStateException("Resident behavior startup is already in progress."))
+                    : CompletableFuture.completedFuture(null);
+        }
+
+        CompletableFuture<Void> started = new CompletableFuture<>();
         loadAllData().whenComplete((loaded, error) -> {
-            if (!plugin.isEnabled()) return;
+            if (!plugin.isEnabled()) {
+                loading.set(false);
+                started.completeExceptionally(new IllegalStateException(
+                        "Plugin was disabled before resident behavior startup completed."));
+                return;
+            }
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> {
-                    if (!plugin.isEnabled()) return;
-                    if (error != null) {
-                        plugin.getLogger().log(Level.SEVERE,
-                                "Could not load resident behavior data.", error);
+                    if (!plugin.isEnabled()) {
                         loading.set(false);
+                        started.completeExceptionally(new IllegalStateException(
+                                "Plugin was disabled before resident behavior scheduler startup."));
                         return;
                     }
-                    applyLoadedData(loaded);
-                    refreshResidentRoster();
-                    if (taskId == -1) {
-                        taskId = Bukkit.getScheduler().runTaskTimer(
-                                plugin, this::tick, intervalTicks, intervalTicks).getTaskId();
+                    if (error != null) {
+                        loading.set(false);
+                        plugin.getLogger().log(Level.SEVERE,
+                                "Could not load resident behavior data.", error);
+                        started.completeExceptionally(error);
+                        return;
+                    }
+                    try {
+                        applyLoadedData(loaded);
+                        refreshResidentRoster();
+                        if (taskId == -1) {
+                            taskId = Bukkit.getScheduler().runTaskTimer(
+                                    plugin, this::tick, intervalTicks, intervalTicks).getTaskId();
+                        }
+                        started.complete(null);
+                    } catch (RuntimeException startupError) {
+                        loading.set(false);
+                        plugin.getLogger().log(Level.SEVERE,
+                                "Could not initialize resident behavior scheduler.", startupError);
+                        started.completeExceptionally(startupError);
                     }
                 });
             } catch (RuntimeException schedulingError) {
+                loading.set(false);
                 plugin.getLogger().log(Level.SEVERE,
                         "Could not schedule resident behavior startup.", schedulingError);
-                loading.set(false);
+                started.completeExceptionally(schedulingError);
             }
         });
+        return started;
     }
 
     private java.util.concurrent.CompletableFuture<LoadedData> loadAllData() {
