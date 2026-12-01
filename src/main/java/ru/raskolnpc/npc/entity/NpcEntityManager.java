@@ -127,7 +127,9 @@ public final class NpcEntityManager {
         liveEntities.put(record.id(), entity.getUniqueId());
         pendingEntityBindings.put(record.id(), new PendingEntityBinding(
                 entity.getUniqueId(), boundRecord.spawnLocation()));
-        repository.update(boundRecord).whenComplete((updated, error) -> {
+        CompletableFuture<Boolean> bindingWrite = repository.update(boundRecord);
+        pendingEntityBindingWrites.put(record.id(), bindingWrite);
+        bindingWrite.whenComplete((updated, error) -> {
             if (!plugin.isEnabled()) return;
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> {
