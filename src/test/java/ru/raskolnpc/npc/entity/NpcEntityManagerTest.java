@@ -88,8 +88,8 @@ class NpcEntityManagerTest {
 
         assertTrue(spawn.isCompletedExceptionally());
         assertTrue(manager.find(record.id()).isEmpty());
-        assertTrue(spawn.handle((value, error) -> error).join()
-                instanceof java.util.concurrent.CompletionException);
+        assertInstanceOf(NpcEntityException.class,
+                spawn.handle((value, error) -> error).join());
     }
 
     @Test
