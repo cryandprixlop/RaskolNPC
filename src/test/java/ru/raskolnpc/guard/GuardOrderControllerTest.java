@@ -891,6 +891,9 @@ class GuardOrderControllerTest {
         when(entity.getLocation()).thenReturn(new Location(world, 3.5, 64, 0.5));
         GuardOrderController controller =
                 createController(plugin, registry, entities, orders, 4, 0.6);
+        GuardMoraleService morale = mock(GuardMoraleService.class);
+        when(morale.isRetreating(guard.id())).thenReturn(true);
+        controller.setMoraleService(morale);
         controller.setPassabilityCheck(location -> {
             throw new IllegalStateException("block state unavailable");
         });
