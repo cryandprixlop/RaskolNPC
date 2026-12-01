@@ -297,6 +297,42 @@ class NpcEntityManagerTest {
     }
 
     @Test
+    void persistsFinalLocationAfterPendingInitialBindingDuringShutdown() {
+        NpcId id = NpcId.create();
+        Entity entity = world.spawnEntity(
+                new Location(world, 16, 70, 16), org.bukkit.entity.EntityType.ZOMBIE);
+        UUID entityUuid = entity.getUniqueId();
+        NpcRecord record = new NpcRecord(id, NpcType.GUARD, "Pending shutdown guard",
+                null, null, null, NpcState.ACTIVE, "{}", null, null,
+                null, NpcSpawnLocation.from(entity.getLocation()));
+        registry.put(record);
+        when(tagger.read(entity)).thenReturn(Optional.of(id));
+        CompletableFuture<Boolean> initialBinding = new CompletableFuture<>();
+        CompletableFuture<Boolean> finalLocationWrite = new CompletableFuture<>();
+        when(repository.update(any(NpcRecord.class))).thenReturn(initialBinding);
+        when(repository.updateEntityLocationIfBindingMatches(
+                id, entityUuid, NpcSpawnLocation.from(new Location(world, 51.5, 83.0, -19.5))))
+                .thenReturn(finalLocationWrite);
+
+        manager.trackLoaded(entity);
+        entity.teleport(new Location(world, 51.5, 83.0, -19.5));
+        NpcSpawnLocation finalLocation = NpcSpawnLocation.from(entity.getLocation());
+        CompletableFuture<Void> shutdownPersistence = manager.persistLoadedLocations();
+
+        verify(repository, never()).updateEntityLocationIfBindingMatches(
+                any(), any(), any());
+        initialBinding.complete(true);
+
+        verify(repository).updateEntityLocationIfBindingMatches(id, entityUuid, finalLocation);
+        assertFalse(shutdownPersistence.isDone());
+        finalLocationWrite.complete(true);
+        assertDoesNotThrow(shutdownPersistence::join);
+        server.getScheduler().performOneTick();
+        verify(repository, times(1)).updateEntityLocationIfBindingMatches(
+                id, entityUuid, finalLocation);
+    }
+
+    @Test
     void returnsFalseWhenNoEntityIsTrackedForNpc() {
         when(tagger.read(any(Entity.class))).thenReturn(Optional.empty());
 
