@@ -1,6 +1,6 @@
 # Kingdom guards
 
-RaskolNPC stores guards as persistent NPC records. When Towny is enabled, hiring and roster access are restricted to the king of the nation that owns the placement town (or an administrator). The configured maximum is 30 guards per nation; the global NPC cap remains 150.
+RaskolNPC stores guards as persistent NPC records. In the plugin's terminology, a kingdom is represented by a Towny Nation: the roster cap is shared by every town belonging to that Nation, not reset separately for each town. A guard must still be placed inside a town that belongs to the hiring Nation. When Towny is enabled, hiring and roster access are restricted to that Nation's king (or an administrator). The configured maximum is 30 guards per Towny Nation; the global NPC cap remains 150.
 
 ## Hiring and rent
 
