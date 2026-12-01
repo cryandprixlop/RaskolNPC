@@ -539,6 +539,21 @@ public final class RaskolNPC extends JavaPlugin {
         if (guardMoraleService != null) guardMoraleService.stop();
         if (guardRentService != null) guardRentService.stop();
         if (npcEntityManager != null && org.bukkit.Bukkit.isPrimaryThread()) {
+            try {
+                // Capture final live positions before removing plugin-owned entities.
+                // Bound the wait so a stalled database cannot hang server shutdown indefinitely.
+                npcEntityManager.persistLoadedLocations().get(3, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException persistenceInterrupted) {
+                Thread.currentThread().interrupt();
+                getLogger().log(Level.WARNING,
+                        "Interrupted while persisting final NPC locations during shutdown.",
+                        persistenceInterrupted);
+            } catch (java.util.concurrent.ExecutionException
+                     | java.util.concurrent.TimeoutException persistenceError) {
+                getLogger().log(Level.WARNING,
+                        "Could not persist every final NPC location before shutdown cleanup.",
+                        persistenceError);
+            }
             npcEntityManager.clear();
         }
         if (npcLifecycleService != null) npcLifecycleService.clearRuntimeRegistry();
