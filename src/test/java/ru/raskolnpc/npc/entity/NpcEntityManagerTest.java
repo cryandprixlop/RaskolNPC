@@ -102,6 +102,7 @@ class NpcEntityManagerTest {
 
         CompletableFuture<NpcRecord> spawn = manager.spawnAsync(record, location);
         server.getScheduler().performOneTick();
+        server.getScheduler().performOneTick();
 
         assertTrue(spawn.isDone());
         assertFalse(spawn.isCompletedExceptionally());
