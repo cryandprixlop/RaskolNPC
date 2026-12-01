@@ -549,7 +549,8 @@ public final class RaskolNPC extends JavaPlugin {
                         "Interrupted while persisting final NPC locations during shutdown.",
                         persistenceInterrupted);
             } catch (java.util.concurrent.ExecutionException
-                     | java.util.concurrent.TimeoutException persistenceError) {
+                     | java.util.concurrent.TimeoutException
+                     | RuntimeException persistenceError) {
                 getLogger().log(Level.WARNING,
                         "Could not persist every final NPC location before shutdown cleanup.",
                         persistenceError);
