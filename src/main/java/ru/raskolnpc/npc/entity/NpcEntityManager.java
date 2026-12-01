@@ -377,9 +377,10 @@ public final class NpcEntityManager {
     }
 
     private boolean isSpawnedEntityAvailable(Entity entity) {
-        if (entity == null || !entity.isValid()) return false;
-        var world = entity.getWorld();
-        return world != null && world.getEntity(entity.getUniqueId()) == entity;
+        // Bukkit's validity flag is authoritative for a live entity. Avoid object-identity
+        // comparisons against World#getEntity: server implementations and test doubles may
+        // return different wrappers for the same UUID.
+        return entity != null && entity.isValid();
     }
 
     private void failMissingSpawn(NpcId id, Entity entity, String reason,
