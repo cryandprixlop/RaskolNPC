@@ -74,6 +74,7 @@ class NpcRecoveryIntegrationTest {
         Entity restoredEntity = mock(Entity.class);
         UUID restoredEntityId = UUID.randomUUID();
         when(restoredEntity.getUniqueId()).thenReturn(restoredEntityId);
+        when(restoredEntity.isValid()).thenReturn(true);
         when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
 
         world.loadChunk(0, 0);
@@ -112,6 +113,7 @@ class NpcRecoveryIntegrationTest {
         Entity restoredEntity = mock(Entity.class);
         UUID restoredEntityId = UUID.randomUUID();
         when(restoredEntity.getUniqueId()).thenReturn(restoredEntityId);
+        when(restoredEntity.isValid()).thenReturn(true);
         when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
 
         world.loadChunk(0, 0);
