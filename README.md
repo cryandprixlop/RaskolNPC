@@ -24,7 +24,7 @@ The current YAML catalog contains sample delivery tasks for all 10 professions. 
 
 - Global NPC limit: **150**.
 - Resident limit: **15 per Town** when Towny is enabled.
-- Guard limit: **30 per Nation**.
+- Guard limit: **30 per Towny Nation** (the plugin's kingdom-level roster; placement still requires a town belonging to that Nation).
 - Companion limit: **3 per player** (companion gameplay remains a separate milestone).
 - Paper API: **26.2**.
 - Java: **25**.
