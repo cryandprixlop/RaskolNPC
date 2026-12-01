@@ -364,7 +364,12 @@ public final class GuardOrderController {
     }
 
     private boolean isPassableStep(Location location) {
-        return passabilityCheck.test(location);
+        try {
+            return passabilityCheck.test(location);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // Unknown block state must never be treated as a safe movement destination.
+            return false;
+        }
     }
 
     private boolean isPassableOnServer(Location location) {
