@@ -229,8 +229,8 @@ public final class NpcEntityManager {
             NpcRecord repaired = record.withEntityBinding(actual, initialLocation);
             pendingEntityBindings.put(id, new PendingEntityBinding(actual, initialLocation));
             CompletableFuture<Boolean> bindingWrite = repository.update(repaired);
-        pendingEntityBindingWrites.put(id, bindingWrite);
-        bindingWrite.whenComplete((updated, error) -> {
+            pendingEntityBindingWrites.put(id, bindingWrite);
+            bindingWrite.whenComplete((updated, error) -> {
                 if (!plugin.isEnabled()) return;
                 try {
                     Bukkit.getScheduler().runTask(plugin, () -> {
@@ -373,8 +373,8 @@ public final class NpcEntityManager {
     /**
      * Persists the latest locations of currently tracked entities before plugin shutdown.
      * Writes are serialized behind any earlier unload-location write for the same NPC.
-     * Entities whose initial UUID binding is still pending retain the latest location in
-     * the pending binding record; their initial binding write remains responsible for it.
+     * If an initial UUID binding is still pending, its completion is awaited before the
+     * final location update is submitted.
      */
     public CompletableFuture<Void> persistLoadedLocations() {
         requireMainThread();
@@ -386,10 +386,11 @@ public final class NpcEntityManager {
             if (entity == null || !entity.isValid()) continue;
 
             NpcRecord record = registry.get(id).orElse(null);
-            if (record == null || !entityUuid.equals(record.entityUuid())) continue;
+            if (record == null) continue;
 
             NpcSpawnLocation location = NpcSpawnLocation.from(entity.getLocation());
             PendingEntityBinding pending = pendingEntityBindings.get(id);
+            if (pending == null && !entityUuid.equals(record.entityUuid())) continue;
             if (pending != null && pending.entityUuid().equals(entityUuid)) {
                 pendingEntityBindings.remove(id, pending);
                 CompletableFuture<Boolean> bindingWrite = pendingEntityBindingWrites.get(id);
