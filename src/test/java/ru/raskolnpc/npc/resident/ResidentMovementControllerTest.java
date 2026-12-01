@@ -90,11 +90,63 @@ class ResidentMovementControllerTest {
 
         Block passable = mock(Block.class);
         when(passable.isPassable()).thenReturn(true);
+        when(passable.getType()).thenReturn(Material.AIR);
         Block airFloor = mock(Block.class);
         when(airFloor.getType()).thenReturn(Material.AIR);
         when(world.getBlockAt(any(Location.class))).thenReturn(passable);
         when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(invocation ->
                 invocation.getArgument(1, Integer.class) == 63 ? airFloor : passable);
+
+        Entity entity = mock(Entity.class);
+        when(entity.getLocation()).thenReturn(new Location(world, 0, 64, 0));
+
+        assertFalse(new ResidentMovementController(0.8).moveTowards(
+                entity, new Location(world, 5, 64, 0)));
+        verify(entity, never()).teleport(any(Location.class));
+    }
+
+    @Test
+    void refusesHazardousFloorBlocks() {
+        World world = mock(World.class);
+        when(world.getUID()).thenReturn(UUID.randomUUID());
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+
+        Block passable = mock(Block.class);
+        when(passable.isPassable()).thenReturn(true);
+        when(passable.getType()).thenReturn(Material.AIR);
+        Block magmaFloor = mock(Block.class);
+        when(magmaFloor.getType()).thenReturn(Material.MAGMA_BLOCK);
+        when(world.getBlockAt(any(Location.class))).thenReturn(passable);
+        when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(invocation ->
+                invocation.getArgument(1, Integer.class) == 63 ? magmaFloor : passable);
+
+        Entity entity = mock(Entity.class);
+        when(entity.getLocation()).thenReturn(new Location(world, 0, 64, 0));
+
+        assertFalse(new ResidentMovementController(0.8).moveTowards(
+                entity, new Location(world, 5, 64, 0)));
+        verify(entity, never()).teleport(any(Location.class));
+    }
+
+    @Test
+    void refusesHazardousHeadroomEvenWhenTheBlockIsPassable() {
+        World world = mock(World.class);
+        when(world.getUID()).thenReturn(UUID.randomUUID());
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+
+        Block air = mock(Block.class);
+        when(air.isPassable()).thenReturn(true);
+        when(air.getType()).thenReturn(Material.AIR);
+        Block fire = mock(Block.class);
+        when(fire.isPassable()).thenReturn(true);
+        when(fire.getType()).thenReturn(Material.FIRE);
+        Block floor = mock(Block.class);
+        when(floor.getType()).thenReturn(Material.STONE);
+        when(world.getBlockAt(any(Location.class))).thenReturn(air);
+        when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(invocation -> {
+            int y = invocation.getArgument(1);
+            return y == 65 ? fire : floor;
+        });
 
         Entity entity = mock(Entity.class);
         when(entity.getLocation()).thenReturn(new Location(world, 0, 64, 0));

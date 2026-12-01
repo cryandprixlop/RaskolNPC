@@ -5,7 +5,6 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
-import org.bukkit.util.Vector;
 
 import java.util.Objects;
 
@@ -81,8 +80,19 @@ public final class ResidentMovementController {
         Block feet = world.getBlockAt(next);
         Block head = world.getBlockAt(next.getBlockX(), next.getBlockY() + 1, next.getBlockZ());
         Block floor = world.getBlockAt(next.getBlockX(), next.getBlockY() - 1, next.getBlockZ());
+        Material feetType = feet.getType();
+        Material headType = head.getType();
+        Material floorType = floor.getType();
         return feet.isPassable() && head.isPassable()
-                && floor.getType() != Material.AIR
-                && floor.getType().isSolid();
+                && !isHazardous(feetType) && !isHazardous(headType)
+                && floorType.isSolid() && !isHazardous(floorType);
+    }
+
+    private static boolean isHazardous(Material material) {
+        return switch (material) {
+            case LAVA, FIRE, SOUL_FIRE, MAGMA_BLOCK, CACTUS, SWEET_BERRY_BUSH,
+                    POWDER_SNOW, CAMPFIRE, SOUL_CAMPFIRE, WITHER_ROSE, POINTED_DRIPSTONE -> true;
+            default -> false;
+        };
     }
 }
