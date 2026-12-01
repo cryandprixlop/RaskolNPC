@@ -265,6 +265,38 @@ class NpcEntityManagerTest {
     }
 
     @Test
+    void persistsLatestTrackedEntityLocationBeforeShutdownCleanup() {
+        NpcId id = NpcId.create();
+        Entity entity = world.spawnEntity(
+                new Location(world, 14, 70, 14), org.bukkit.entity.EntityType.ZOMBIE);
+        UUID entityUuid = entity.getUniqueId();
+        NpcSpawnLocation initial = NpcSpawnLocation.from(entity.getLocation());
+        entity.teleport(new Location(world, 45.5, 82.0, -17.5, 180.0f, 5.0f));
+        NpcSpawnLocation finalLocation = NpcSpawnLocation.from(entity.getLocation());
+        NpcRecord record = new NpcRecord(id, NpcType.GUARD, "Shutdown guard",
+                null, null, null, NpcState.ACTIVE, "{}", null, null,
+                entityUuid, initial);
+        registry.put(record);
+        when(tagger.read(entity)).thenReturn(Optional.of(id));
+        CompletableFuture<Boolean> persisted = new CompletableFuture<>();
+        when(repository.updateEntityLocationIfBindingMatches(
+                id, entityUuid, finalLocation)).thenReturn(persisted);
+
+        manager.trackLoaded(entity);
+        CompletableFuture<Void> shutdownPersistence = manager.persistLoadedLocations();
+
+        verify(repository).updateEntityLocationIfBindingMatches(id, entityUuid, finalLocation);
+        assertFalse(shutdownPersistence.isDone(),
+                "Shutdown persistence must wait for the final location write.");
+
+        persisted.complete(true);
+        assertDoesNotThrow(shutdownPersistence::join);
+
+        manager.clear();
+        assertFalse(entity.isValid());
+    }
+
+    @Test
     void returnsFalseWhenNoEntityIsTrackedForNpc() {
         when(tagger.read(any(Entity.class))).thenReturn(Optional.empty());
 
