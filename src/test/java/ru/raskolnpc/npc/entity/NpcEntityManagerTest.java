@@ -71,6 +71,44 @@ class NpcEntityManagerTest {
 
 
     @Test
+    void spawnAsyncFailsWhenAnotherPluginRemovesEntityBeforeBindingCompletes() {
+        NpcRecord record = NpcRecord.create(
+                NpcType.RESIDENT, "Vanishing resident", null, null, null, null);
+        Location location = new Location(world, 5, 70, 5);
+        Entity entity = world.spawnEntity(location, org.bukkit.entity.EntityType.VILLAGER);
+        CompletableFuture<Boolean> bindingWrite = new CompletableFuture<>();
+        when(provider.spawn(record, location.clone())).thenReturn(entity);
+        when(repository.update(any(NpcRecord.class))).thenReturn(bindingWrite);
+
+        CompletableFuture<NpcRecord> spawn = manager.spawnAsync(record, location);
+        assertFalse(spawn.isDone());
+        entity.remove();
+        bindingWrite.complete(true);
+        server.getScheduler().performOneTick();
+
+        assertTrue(spawn.isCompletedExceptionally());
+        assertTrue(manager.find(record.id()).isEmpty());
+        assertTrue(spawn.handle((value, error) -> error).join()
+                instanceof java.util.concurrent.CompletionException);
+    }
+
+    @Test
+    void spawnAsyncCompletesOnlyWhileEntityRemainsInWorld() {
+        NpcRecord record = NpcRecord.create(
+                NpcType.RESIDENT, "Visible resident", null, null, null, null);
+        Location location = new Location(world, 6, 70, 6);
+        Entity entity = world.spawnEntity(location, org.bukkit.entity.EntityType.VILLAGER);
+        when(provider.spawn(record, location.clone())).thenReturn(entity);
+
+        CompletableFuture<NpcRecord> spawn = manager.spawnAsync(record, location);
+        server.getScheduler().performOneTick();
+
+        assertTrue(spawn.isDone());
+        assertFalse(spawn.isCompletedExceptionally());
+        assertSame(entity, manager.find(record.id()).orElseThrow());
+    }
+
+    @Test
     void clearRemovesTrackedEntitiesFromWorld() {
         NpcRecord record = NpcRecord.create(NpcType.GUARD, "Tracked", null, null, null, null);
         Location location = new Location(world, 4, 70, 4);
