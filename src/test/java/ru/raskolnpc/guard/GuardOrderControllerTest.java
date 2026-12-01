@@ -172,8 +172,7 @@ class GuardOrderControllerTest {
 
         GuardOrderController controller =
                 createController(plugin, registry, entities, orders, 4, 0.6);
-        controller.setPassabilityCheck(location -> location.getBlock().getType().isAir()
-                && location.clone().add(0, 1, 0).getBlock().getType().isAir());
+        controller.setPassabilityCheck(location -> location.getBlockX() != 1);
         controller.tick();
 
         ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
@@ -609,8 +608,7 @@ class GuardOrderControllerTest {
 
         GuardOrderController controller =
                 createController(plugin, registry, entities, orders, 4, 0.6);
-        controller.setPassabilityCheck(location -> location.getBlock().getType().isAir()
-                && location.clone().add(0, 1, 0).getBlock().getType().isAir());
+        controller.setPassabilityCheck(location -> location.getBlockX() != 1);
         controller.setTerritoryAccess((location, nationId) ->
                 "nation".equals(nationId) && Math.abs(location.getZ() - 0.5) < 0.05);
 
