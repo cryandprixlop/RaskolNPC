@@ -2,6 +2,7 @@
 debug: false
 
 limits:
+  # Kingdom-level cap: maximum guards across all towns belonging to one Towny Nation.
   guards-per-nation: 30
   residents-per-town: 15
   companions-per-player: 3
