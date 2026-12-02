@@ -233,6 +233,31 @@ public final class NpcEntityManager {
         return tagger.read(entity);
     }
 
+    /**
+     * Records why a tagged NPC entity left the server. Paper fires this
+     * monitoring event for plugin removals, despawns, deaths and unloads;
+     * keeping it diagnostic-only avoids interfering with other plugins.
+     */
+    public void reportEntityRemoval(Entity entity,
+                                    org.bukkit.event.entity.EntityRemoveEvent.Cause cause) {
+        if (entity == null || cause == null) return;
+        tagger.read(entity).ifPresent(id -> {
+            Location location = entity.getLocation();
+            String details = "Tagged NPC entity removed: npc=" + id
+                    + ", entity=" + entity.getUniqueId()
+                    + ", cause=" + cause.name()
+                    + ", type=" + entity.getType()
+                    + ", world=" + (location.getWorld() == null
+                            ? "unknown" : location.getWorld().getName())
+                    + ", position=" + location.getBlockX() + ","
+                    + location.getBlockY() + "," + location.getBlockZ();
+            java.util.logging.Level level = cause
+                    == org.bukkit.event.entity.EntityRemoveEvent.Cause.PLUGIN
+                    ? java.util.logging.Level.INFO : java.util.logging.Level.WARNING;
+            plugin.getLogger().log(level, details);
+        });
+    }
+
     public void trackLoaded(Entity entity) {
         requireMainThread();
         tagger.read(entity).ifPresent(id -> registry.get(id).ifPresent(record -> {
