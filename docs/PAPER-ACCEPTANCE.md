@@ -22,6 +22,14 @@ Run this plan on a disposable staging server with backups. Do not run payment sc
 - Stop/restart while NPC chunks are unloaded; confirm recovery does not force-load those chunks.
 - Disable RaskolNPC cleanly; confirm shared scheduler tasks are cancelled and SQLite closes without outstanding writes.
 
+### Resident spawn disappearance diagnostics
+
+- Create one resident and verify the vanilla villager appears at the player's location.
+- Confirm the command reports success only after the entity binding is persisted and the entity is still valid.
+- If a tagged NPC is later removed, inspect the `Tagged NPC entity removed` console entry. It includes NPC ID, entity UUID, cause, type, world and block coordinates.
+- Treat `UNLOAD` as normal chunk lifecycle information. Treat `PLUGIN`, `DESPAWN`, `DEATH` and other causes as investigation leads; the cause identifies the removal category, not the name of the responsible plugin.
+- If the entity disappears without a matching removal entry, preserve the complete server log and compare the UUID against the NPC record before changing plugin settings.
+
 ## 2. Resident runtime roster
 
 - Start with zero residents, create one resident after startup, assign HOME and WORK destinations, and verify it begins moving without a plugin restart.
