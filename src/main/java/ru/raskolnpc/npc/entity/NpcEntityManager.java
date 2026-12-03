@@ -251,8 +251,10 @@ public final class NpcEntityManager {
                             ? "unknown" : location.getWorld().getName())
                     + ", position=" + location.getBlockX() + ","
                     + location.getBlockY() + "," + location.getBlockZ();
+            // Chunk unload is a normal lifecycle event; manual plugin removal
+            // and all other removal causes deserve operator attention.
             java.util.logging.Level level = cause
-                    == org.bukkit.event.entity.EntityRemoveEvent.Cause.PLUGIN
+                    == org.bukkit.event.entity.EntityRemoveEvent.Cause.UNLOAD
                     ? java.util.logging.Level.INFO : java.util.logging.Level.WARNING;
             plugin.getLogger().log(level, details);
         });
