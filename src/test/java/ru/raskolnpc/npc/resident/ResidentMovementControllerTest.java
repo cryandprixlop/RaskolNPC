@@ -210,4 +210,43 @@ class ResidentMovementControllerTest {
                 "The route should begin by leaving the blocked corridor.");
     }
 
+
+    @Test
+    void doesNotInspectOrLoadUnloadedChunksDuringBlockedRouteSearch() {
+        World world = mock(World.class);
+        when(world.getUID()).thenReturn(UUID.randomUUID());
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenAnswer(invocation ->
+                invocation.getArgument(0, Integer.class) == 0);
+
+        Block blocked = mock(Block.class);
+        when(blocked.isPassable()).thenReturn(false);
+        when(blocked.getType()).thenReturn(Material.STONE);
+        Block passable = mock(Block.class);
+        when(passable.isPassable()).thenReturn(true);
+        when(passable.getType()).thenReturn(Material.AIR);
+        Block floor = mock(Block.class);
+        when(floor.getType()).thenReturn(Material.STONE);
+
+        when(world.getBlockAt(any(Location.class))).thenAnswer(invocation -> {
+            Location location = invocation.getArgument(0);
+            return location.getBlockX() == 15 ? blocked : passable;
+        });
+        when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(invocation ->
+                invocation.getArgument(1, Integer.class) == 63 ? floor : passable);
+
+        Entity entity = mock(Entity.class);
+        when(entity.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(entity.getLocation()).thenReturn(new Location(world, 15.0, 64.0, 0.5));
+
+        assertFalse(new ResidentMovementController(0.8).moveTowards(
+                entity, new Location(world, 25.0, 64.0, 0.5)));
+
+        ArgumentCaptor<Location> inspected = ArgumentCaptor.forClass(Location.class);
+        verify(world, atLeastOnce()).getBlockAt(inspected.capture());
+        assertTrue(inspected.getAllValues().stream()
+                        .allMatch(location -> location.getBlockX() < 16),
+                "Route search must not inspect blocks in an unloaded neighboring chunk.");
+        verify(world, atLeastOnce()).isChunkLoaded(1, 0);
+        verify(entity, never()).teleport(any(Location.class));
+    }
 }
