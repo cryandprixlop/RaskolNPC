@@ -63,6 +63,7 @@ class DatabaseMigrationsTest {
                         VALUES ('guard-equipment-migration', 'GUARD', 'Sentinel', 'ACTIVE')
                         """);
                 statement.execute("DROP TABLE guard_equipment");
+                statement.execute("DROP TABLE resident_needs_days");
                 statement.executeUpdate("DELETE FROM schema_migrations WHERE version > 23");
             }
 
@@ -122,6 +123,7 @@ class DatabaseMigrationsTest {
                         """);
                 statement.execute("DROP TABLE resident_profession_requests");
                 statement.execute("DROP TABLE guard_equipment");
+                statement.execute("DROP TABLE resident_needs_days");
                 statement.executeUpdate("DELETE FROM schema_migrations WHERE version > 22");
             }
 
