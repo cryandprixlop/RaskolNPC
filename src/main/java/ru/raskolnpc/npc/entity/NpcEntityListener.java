@@ -36,6 +36,11 @@ public final class NpcEntityListener implements Listener {
         recoveryService.onEntityDeath(event);
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)
+    public void onCreatureSpawn(org.bukkit.event.entity.CreatureSpawnEvent event) {
+        entityManager.reportCancelledNpcCompatibleSpawn(event);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onEntityRemove(EntityRemoveEvent event) {
         entityManager.reportEntityRemoval(event.getEntity(), event.getCause());
