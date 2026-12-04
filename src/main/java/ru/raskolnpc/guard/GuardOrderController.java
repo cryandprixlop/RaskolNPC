@@ -2,6 +2,7 @@ package ru.raskolnpc.guard;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -560,8 +561,21 @@ public final class GuardOrderController {
     }
 
     private boolean isPassableOnServer(Location location) {
+        Material feet = location.getBlock().getType();
+        Material head = location.clone().add(0, 1, 0).getBlock().getType();
+        Material floor = location.clone().subtract(0, 1, 0).getBlock().getType();
         return location.getBlock().isPassable()
-                && location.clone().add(0, 1, 0).getBlock().isPassable();
+                && location.clone().add(0, 1, 0).getBlock().isPassable()
+                && floor.isSolid()
+                && !isHazardous(feet) && !isHazardous(head) && !isHazardous(floor);
+    }
+
+    private static boolean isHazardous(Material material) {
+        return switch (material) {
+            case LAVA, FIRE, SOUL_FIRE, MAGMA_BLOCK, CACTUS, SWEET_BERRY_BUSH,
+                    POWDER_SNOW, CAMPFIRE, SOUL_CAMPFIRE, WITHER_ROSE, POINTED_DRIPSTONE -> true;
+            default -> false;
+        };
     }
 
     private void requireMainThread() {
