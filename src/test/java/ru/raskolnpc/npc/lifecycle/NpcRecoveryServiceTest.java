@@ -479,6 +479,44 @@ class NpcRecoveryServiceTest {
     }
 
     @Test
+    void restoresPendingGuardDeathDropsDuringShutdownWithoutWaitingForSnapshot() {
+        world.loadChunk(0, 0);
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        CompletableFuture<Void> pendingSave = new CompletableFuture<>();
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class))).thenReturn(pendingSave);
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+
+        LivingEntity deadGuard = trackedGuard(guard);
+        EntityDeathEvent event = deathEvent(deadGuard);
+        recovery.onEntityDeath(event);
+        assertTrue(event.getDrops().isEmpty());
+
+        recovery.shutdown();
+        server.getScheduler().performTicks(2);
+
+        long swordDrops = world.getEntities().stream()
+                .filter(org.bukkit.entity.Item.class::isInstance)
+                .map(org.bukkit.entity.Item.class::cast)
+                .filter(item -> item.getItemStack().getType() == Material.IRON_SWORD)
+                .count();
+        assertEquals(1, swordDrops,
+                "Pending original drops must be restored before the plugin shuts down.");
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+
+        pendingSave.completeExceptionally(new IllegalStateException("late write failure"));
+        server.getScheduler().performTicks(2);
+        long swordDropsAfterLateFailure = world.getEntities().stream()
+                .filter(org.bukkit.entity.Item.class::isInstance)
+                .map(org.bukkit.entity.Item.class::cast)
+                .filter(item -> item.getItemStack().getType() == Material.IRON_SWORD)
+                .count();
+        assertEquals(1, swordDropsAfterLateFailure,
+                "A late async failure must not restore the same drops twice.");
+    }
+
+    @Test
     void doesNotRespawnGuardWhenEquipmentSnapshotCannotBeSaved() {
         world.loadChunk(0, 0);
         UUID deadGuardId = UUID.randomUUID();
