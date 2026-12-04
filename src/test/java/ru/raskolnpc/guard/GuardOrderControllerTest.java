@@ -182,6 +182,34 @@ class GuardOrderControllerTest {
     }
 
     @Test
+    void findsBoundedRouteAroundMultiBlockObstacleWhenBothSidestepsAreBlocked() {
+        GuardOrderRepository repository = mock(GuardOrderRepository.class);
+        GuardOrder order = new GuardOrder(guard.id(), GuardOrder.Type.PATROL,
+                List.of(point(5.5), point(10.5)), UUID.randomUUID(), 100L);
+        when(repository.findAll()).thenReturn(CompletableFuture.completedFuture(List.of(order)));
+        orders = new GuardOrderService(registry, repository);
+        orders.loadAll().join();
+
+        GuardOrderController controller =
+                createController(plugin, registry, entities, orders, 4, 0.6);
+        controller.setPassabilityCheck(location -> {
+            int x = location.getBlockX();
+            int z = location.getBlockZ();
+            boolean wall = x == 1 && z >= -1 && z <= 1;
+            boolean blockedApproach = x == 0 && (z == -1 || z == 1);
+            return !wall && !blockedApproach;
+        });
+
+        controller.tick();
+
+        ArgumentCaptor<Location> destination = ArgumentCaptor.forClass(Location.class);
+        verify(entity).teleport(destination.capture());
+        assertTrue(destination.getValue().getX() < 0.5,
+                "guard should take the first waypoint of a route around the blocked approach");
+        assertEquals(0.5, destination.getValue().getZ(), 0.001);
+    }
+
+    @Test
     void pursuesOnlyVerifiedHostileRegisteredNpcWithinConfiguredRadius() {
         LivingEntity guardEntity = mock(LivingEntity.class);
         when(guardEntity.getUniqueId()).thenReturn(guard.entityUuid());
