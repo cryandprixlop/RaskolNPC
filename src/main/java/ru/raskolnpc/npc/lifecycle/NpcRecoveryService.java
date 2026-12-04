@@ -79,12 +79,13 @@ public final class NpcRecoveryService {
     }
 
     public CompletableFuture<Void> recover() {
-        if (!Bukkit.isPrimaryThread()) {
+        if (!Bukkit.isPrimaryThread() || shuttingDown) {
             return CompletableFuture.failedFuture(
                     new IllegalStateException("NPC recovery must start on the server thread."));
         }
         started = true;
         return deletions.findPending().thenCompose(ids -> runOnMainThread(() -> {
+            if (shuttingDown) return CompletableFuture.completedFuture(null);
             Set<NpcId> pending = Set.copyOf(ids);
             List<Entity> loadedEntities = Bukkit.getWorlds().stream()
                     .flatMap(world -> world.getEntities().stream())
@@ -99,7 +100,7 @@ public final class NpcRecoveryService {
     }
 
     public void onEntitiesLoad(Chunk chunk, List<Entity> loadedEntities) {
-        if (!Bukkit.isPrimaryThread() || !started || !plugin.isEnabled()) return;
+        if (!Bukkit.isPrimaryThread() || !started || !plugin.isEnabled() || shuttingDown) return;
         if (!hasChunkRecoveryCandidate(chunk, loadedEntities)) return;
         deletions.findPending().whenComplete((ids, error) -> {
             if (error != null) {
@@ -108,6 +109,7 @@ public final class NpcRecoveryService {
                 return;
             }
             runOnMainThread(() -> {
+                if (shuttingDown) return CompletableFuture.completedFuture(null);
                 Set<NpcId> pending = Set.copyOf(ids);
                 CompletableFuture<?>[] removals =
                         processLoadedEntities(loadedEntities, pending);
@@ -447,7 +449,7 @@ public final class NpcRecoveryService {
 
     private CompletableFuture<?> recoverRecordIfChunkLoaded(
             NpcRecord record, Chunk onlyChunk, Set<NpcId> pending) {
-        if (pending.contains(record.id()) || record.state() != NpcState.ACTIVE
+        if (shuttingDown || pending.contains(record.id()) || record.state() != NpcState.ACTIVE
                 || deathRecoveries.contains(record.id())
                 || !isSpawnedInChunk(record, onlyChunk)) {
             return CompletableFuture.completedFuture(null);
