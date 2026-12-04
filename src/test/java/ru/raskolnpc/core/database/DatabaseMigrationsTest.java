@@ -63,7 +63,7 @@ class DatabaseMigrationsTest {
                         VALUES ('guard-equipment-migration', 'GUARD', 'Sentinel', 'ACTIVE')
                         """);
                 statement.execute("DROP TABLE guard_equipment");
-                statement.executeUpdate("DELETE FROM schema_migrations WHERE version = 24");
+                statement.executeUpdate("DELETE FROM schema_migrations WHERE version > 23");
             }
 
             assertEquals(23, schemaVersion(connection));
@@ -122,7 +122,7 @@ class DatabaseMigrationsTest {
                         """);
                 statement.execute("DROP TABLE resident_profession_requests");
                 statement.execute("DROP TABLE guard_equipment");
-                statement.executeUpdate("DELETE FROM schema_migrations WHERE version IN (23, 24)");
+                statement.executeUpdate("DELETE FROM schema_migrations WHERE version > 22");
             }
 
             assertEquals(22, schemaVersion(connection));
@@ -490,7 +490,7 @@ class DatabaseMigrationsTest {
                     () -> DatabaseMigrations.migrate(connection));
             assertTrue(error.getMessage().contains("newer than this RaskolNPC build supports"));
             assertEquals(99, schemaVersion(connection));
-            assertEquals(25, migrationCount(connection));
+            assertEquals(26, migrationCount(connection));
         }
     }
 
