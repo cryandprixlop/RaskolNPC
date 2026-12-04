@@ -279,6 +279,14 @@ public final class NpcEntityManager {
             return;
         }
         Location location = event.getLocation();
+        String registeredHandlers = java.util.Arrays.stream(
+                        org.bukkit.event.entity.CreatureSpawnEvent.getHandlerList()
+                                .getRegisteredListeners())
+                .map(listener -> listener.getPlugin().getName()
+                        + "@" + listener.getPriority().name())
+                .distinct()
+                .sorted()
+                .collect(java.util.stream.Collectors.joining(","));
         plugin.getLogger().warning("Cancelled custom creature spawn compatible with RaskolNPC: "
                 + "type=" + type
                 + ", reason=" + event.getSpawnReason()
@@ -286,8 +294,9 @@ public final class NpcEntityManager {
                         ? "unknown" : location.getWorld().getName())
                 + ", position=" + location.getBlockX() + ","
                 + location.getBlockY() + "," + location.getBlockZ()
-                + ". A plugin or server spawn rule cancelled the event; "
-                + "the cancelling plugin is not identified by Bukkit.");
+                + ". Bukkit does not expose the cancelling plugin. "
+                + "Registered CreatureSpawnEvent handlers (possible suspects, not proof): "
+                + registeredHandlers);
     }
 
     public void trackLoaded(Entity entity) {
