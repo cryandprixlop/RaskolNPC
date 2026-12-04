@@ -178,7 +178,8 @@ public final class NpcRecoveryService {
     private boolean onEntityDeath(Entity deadEntity, Runnable onSnapshotFailure,
                                   Runnable onRecoveryFailure, Runnable onRecoverySuccess) {
         if (!Bukkit.isPrimaryThread() || !plugin.isEnabled() || shuttingDown) return false;
-        var taggedId = entities.getNpcId(deadEntity);        if (taggedId.isEmpty()) return false;
+        var taggedId = entities.getNpcId(deadEntity);
+        if (taggedId.isEmpty()) return false;
         NpcId id = taggedId.get();
         entities.untrack(deadEntity);
         NpcRecord record = registry.get(id).orElse(null);
