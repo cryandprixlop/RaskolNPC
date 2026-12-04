@@ -16,6 +16,10 @@ import ru.raskolnpc.npc.registry.NpcRegistry;
 import ru.raskolnpc.storage.NpcDeletionRepository;
 
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +32,9 @@ public final class NpcRecoveryService {
     private final NpcEntityManager entities;
     private final NpcDeletionRepository deletions;
     private final Set<NpcId> deathRecoveries = ConcurrentHashMap.newKeySet();
+    // Plugin chunk tickets keep the death location available until a failed
+    // equipment snapshot can safely restore the vanilla drops.
+    private final Map<ChunkKey, DeathDropTicket> deathDropTickets = new HashMap<>();
     private volatile boolean started;
     private GuardEquipmentPersistenceService guardEquipment;
 
@@ -109,8 +116,21 @@ public final class NpcRecoveryService {
             List<org.bukkit.inventory.ItemStack> fallbackDrops = event.getDrops().stream()
                     .map(org.bukkit.inventory.ItemStack::clone).toList();
             Location deathLocation = deadEntity.getLocation().clone();
-            event.getDrops().clear();
-            onEntityDeath(deadEntity, () -> restoreDeathDrops(deathLocation, fallbackDrops));
+            DeathDropTicket ticket = acquireDeathDropTicket(deathLocation);
+            if (ticket == null) {
+                // Fail open: preserve vanilla drops rather than risk deleting them.
+                plugin.getLogger().severe(
+                        "Could not hold the guard death chunk; leaving vanilla death drops untouched.");
+                return;
+            }
+            boolean accepted = onEntityDeath(deadEntity,
+                    () -> restoreDeathDrops(deathLocation, fallbackDrops),
+                    ticket::release);
+            if (accepted) {
+                event.getDrops().clear();
+            } else {
+                ticket.release();
+            }
             return;
         }
         onEntityDeath(deadEntity);
@@ -121,15 +141,20 @@ public final class NpcRecoveryService {
     }
 
     private void onEntityDeath(Entity deadEntity, Runnable onSnapshotFailure) {
-        if (!Bukkit.isPrimaryThread() || !plugin.isEnabled()) return;
+        onEntityDeath(deadEntity, onSnapshotFailure, () -> { });
+    }
+
+    private boolean onEntityDeath(Entity deadEntity, Runnable onSnapshotFailure,
+                                  Runnable onSnapshotSuccess) {
+        if (!Bukkit.isPrimaryThread() || !plugin.isEnabled()) return false;
         var taggedId = entities.getNpcId(deadEntity);
-        if (taggedId.isEmpty()) return;
+        if (taggedId.isEmpty()) return false;
         NpcId id = taggedId.get();
         entities.untrack(deadEntity);
         NpcRecord record = registry.get(id).orElse(null);
         if (record == null || record.state() != NpcState.ACTIVE
                 || !deadEntity.getUniqueId().equals(record.entityUuid())
-                || !deathRecoveries.add(id)) return;
+                || !deathRecoveries.add(id)) return false;
 
         CompletableFuture<Void> snapshot = guardEquipment == null
                 ? CompletableFuture.completedFuture(null) : guardEquipment.save(deadEntity);
@@ -152,15 +177,92 @@ public final class NpcRecoveryService {
                 }
                 return;
             }
+            runOnMainThread(() -> {
+                onSnapshotSuccess.run();
+                return CompletableFuture.completedFuture(null);
+            }).exceptionally(releaseError -> {
+                if (plugin.isEnabled()) plugin.getLogger().log(Level.WARNING,
+                        "Could not release guard death chunk ticket: " + id, releaseError);
+                return null;
+            });
             continueDeathRecovery(deadEntity, id);
         });
+        return true;
+    }
+
+    private DeathDropTicket acquireDeathDropTicket(Location location) {
+        if (!Bukkit.isPrimaryThread() || location == null || location.getWorld() == null) return null;
+        Chunk chunk = location.getChunk();
+        ChunkKey key = new ChunkKey(chunk.getWorld().getUID(), chunk.getX(), chunk.getZ());
+        DeathDropTicket existing = deathDropTickets.get(key);
+        if (existing != null) {
+            existing.references++;
+            return existing;
+        }
+        try {
+            boolean added = chunk.addPluginChunkTicket(plugin);
+            DeathDropTicket ticket = new DeathDropTicket(key, chunk, added);
+            deathDropTickets.put(key, ticket);
+            return ticket;
+        } catch (RuntimeException error) {
+            plugin.getLogger().log(Level.SEVERE,
+                    "Could not add a temporary plugin chunk ticket for guard death drops.", error);
+            return null;
+        }
+    }
+
+    private void releaseDeathDropTicket(DeathDropTicket ticket) {
+        if (!Bukkit.isPrimaryThread()) {
+            try {
+                Bukkit.getScheduler().runTask(plugin, () -> releaseDeathDropTicket(ticket));
+            } catch (RuntimeException error) {
+                if (plugin.isEnabled()) plugin.getLogger().log(Level.WARNING,
+                        "Could not schedule guard death chunk ticket release.", error);
+            }
+            return;
+        }
+        if (deathDropTickets.get(ticket.key) != ticket) return;
+        ticket.references--;
+        if (ticket.references > 0) return;
+        deathDropTickets.remove(ticket.key);
+        if (ticket.ownsTicket && plugin.isEnabled()) {
+            try {
+                ticket.chunk.removePluginChunkTicket(plugin);
+            } catch (RuntimeException error) {
+                plugin.getLogger().log(Level.WARNING,
+                        "Could not remove temporary guard death chunk ticket.", error);
+            }
+        }
+    }
+
+    private record ChunkKey(UUID worldId, int x, int z) { }
+
+    private final class DeathDropTicket {
+        private final ChunkKey key;
+        private final Chunk chunk;
+        private final boolean ownsTicket;
+        private int references = 1;
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        private DeathDropTicket(ChunkKey key, Chunk chunk, boolean ownsTicket) {
+            this.key = key;
+            this.chunk = chunk;
+            this.ownsTicket = ownsTicket;
+        }
+
+        private void release() {
+            if (released.compareAndSet(false, true)) {
+                releaseDeathDropTicket(this);
+            }
+        }
     }
 
     private void restoreDeathDrops(Location location, List<org.bukkit.inventory.ItemStack> drops) {
         if (location == null || location.getWorld() == null) return;
         var world = location.getWorld();
         if (!world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
-            plugin.getLogger().warning("Could not restore guard death drops because the death chunk is unloaded.");
+            plugin.getLogger().severe(
+                    "Guard death chunk unexpectedly unloaded despite its temporary plugin ticket; drops were not restored.");
             return;
         }
         for (org.bukkit.inventory.ItemStack drop : drops) {
