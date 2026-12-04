@@ -30,75 +30,113 @@ public final class SqliteResidentProfileRepository implements ResidentProfileRep
     @Override
     public CompletableFuture<Void> save(ResidentProfile profile) {
         return database.transaction(connection -> {
-            try (var check = connection.prepareStatement(
-                    "SELECT type FROM npcs WHERE id = ?")) {
-                check.setString(1, profile.npcId().toString());
-                try (ResultSet result = check.executeQuery()) {
-                    if (!result.next() || !"RESIDENT".equals(result.getString(1))) {
-                        throw new SQLException("Resident NPC record does not exist: "
-                                + profile.npcId());
+            persistProfile(connection, profile);
+            return null;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Boolean> saveNeedsIfNewDay(
+            ResidentProfile profile, java.util.UUID worldId, long worldDay) {
+        java.util.Objects.requireNonNull(profile, "profile");
+        java.util.Objects.requireNonNull(worldId, "worldId");
+        if (worldDay < 0) throw new IllegalArgumentException("worldDay cannot be negative");
+        return database.transaction(connection -> {
+            String npcId = profile.npcId().toString();
+            try (var read = connection.prepareStatement(
+                    "SELECT world_uuid, last_world_day FROM resident_needs_days WHERE npc_id = ?")) {
+                read.setString(1, npcId);
+                try (ResultSet result = read.executeQuery()) {
+                    if (result.next()
+                            && worldId.toString().equals(result.getString("world_uuid"))
+                            && worldDay <= result.getLong("last_world_day")) {
+                        return false;
                     }
                 }
             }
 
-            try (var statement = connection.prepareStatement("""
-                    INSERT INTO resident_profiles (
-                        npc_id, age, profession, hunger, energy, rest, social,
-                        housing_satisfaction, mood
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            // Update the profile and its idempotency marker in the same transaction.
+            persistProfile(connection, profile);
+            try (var marker = connection.prepareStatement("""
+                    INSERT INTO resident_needs_days(npc_id, world_uuid, last_world_day)
+                    VALUES (?, ?, ?)
                     ON CONFLICT(npc_id) DO UPDATE SET
-                        age = excluded.age,
-                        profession = excluded.profession,
-                        hunger = excluded.hunger,
-                        energy = excluded.energy,
-                        rest = excluded.rest,
-                        social = excluded.social,
-                        housing_satisfaction = excluded.housing_satisfaction,
-                        mood = excluded.mood
+                        world_uuid = excluded.world_uuid,
+                        last_world_day = excluded.last_world_day
                     """)) {
-                statement.setString(1, profile.npcId().toString());
-                statement.setInt(2, profile.age());
-                statement.setString(3, profile.profession().name());
-                statement.setInt(4, profile.hunger());
-                statement.setInt(5, profile.energy());
-                statement.setInt(6, profile.rest());
-                statement.setInt(7, profile.social());
-                statement.setInt(8, profile.housingSatisfaction());
-                statement.setInt(9, profile.mood());
-                statement.executeUpdate();
+                marker.setString(1, npcId);
+                marker.setString(2, worldId.toString());
+                marker.setLong(3, worldDay);
+                marker.executeUpdate();
             }
-
-            try (var traits = connection.prepareStatement(
-                    "DELETE FROM resident_traits WHERE npc_id = ?")) {
-                traits.setString(1, profile.npcId().toString());
-                traits.executeUpdate();
-            }
-
-            try (var statement = connection.prepareStatement(
-                    "INSERT INTO resident_traits(npc_id, trait) VALUES (?, ?)")) {
-                for (ResidentTrait trait : profile.traits()) {
-                    statement.setString(1, profile.npcId().toString());
-                    statement.setString(2, trait.name());
-                    statement.addBatch();
-                }
-                statement.executeBatch();
-            }
-
-            try (var statement = connection.prepareStatement("""
-                    INSERT INTO resident_skills(npc_id, profession, skill_level, experience)
-                    VALUES (?, ?, ?, 0)
-                    ON CONFLICT(npc_id, profession) DO NOTHING
-                    """)) {
-                for (var skill : profile.skills().entrySet()) {
-                    statement.setString(1, profile.npcId().toString());
-                    statement.setString(2, skill.getKey().name());
-                    statement.setString(3, skill.getValue().name());
-                    statement.addBatch();
-                }
-                statement.executeBatch();
-            }
-            return null;
+            return true;
         });
+    }
+
+    private static void persistProfile(java.sql.Connection connection, ResidentProfile profile)
+            throws SQLException {
+        try (var check = connection.prepareStatement("SELECT type FROM npcs WHERE id = ?")) {
+            check.setString(1, profile.npcId().toString());
+            try (ResultSet result = check.executeQuery()) {
+                if (!result.next() || !"RESIDENT".equals(result.getString(1))) {
+                    throw new SQLException("Resident NPC record does not exist: " + profile.npcId());
+                }
+            }
+        }
+
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO resident_profiles (
+                    npc_id, age, profession, hunger, energy, rest, social,
+                    housing_satisfaction, mood
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(npc_id) DO UPDATE SET
+                    age = excluded.age,
+                    profession = excluded.profession,
+                    hunger = excluded.hunger,
+                    energy = excluded.energy,
+                    rest = excluded.rest,
+                    social = excluded.social,
+                    housing_satisfaction = excluded.housing_satisfaction,
+                    mood = excluded.mood
+                """)) {
+            statement.setString(1, profile.npcId().toString());
+            statement.setInt(2, profile.age());
+            statement.setString(3, profile.profession().name());
+            statement.setInt(4, profile.hunger());
+            statement.setInt(5, profile.energy());
+            statement.setInt(6, profile.rest());
+            statement.setInt(7, profile.social());
+            statement.setInt(8, profile.housingSatisfaction());
+            statement.setInt(9, profile.mood());
+            statement.executeUpdate();
+        }
+
+        try (var traits = connection.prepareStatement("DELETE FROM resident_traits WHERE npc_id = ?")) {
+            traits.setString(1, profile.npcId().toString());
+            traits.executeUpdate();
+        }
+        try (var statement = connection.prepareStatement(
+                "INSERT INTO resident_traits(npc_id, trait) VALUES (?, ?)")) {
+            for (ResidentTrait trait : profile.traits()) {
+                statement.setString(1, profile.npcId().toString());
+                statement.setString(2, trait.name());
+                statement.addBatch();
+            }
+            statement.executeBatch();
+        }
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO resident_skills(npc_id, profession, skill_level, experience)
+                VALUES (?, ?, ?, 0)
+                ON CONFLICT(npc_id, profession) DO NOTHING
+                """)) {
+            for (var skill : profile.skills().entrySet()) {
+                statement.setString(1, profile.npcId().toString());
+                statement.setString(2, skill.getKey().name());
+                statement.setString(3, skill.getValue().name());
+                statement.addBatch();
+            }
+            statement.executeBatch();
+        }
     }
 
     @Override
