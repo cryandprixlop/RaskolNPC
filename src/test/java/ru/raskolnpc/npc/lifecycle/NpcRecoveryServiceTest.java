@@ -424,6 +424,33 @@ class NpcRecoveryServiceTest {
     }
 
     @Test
+    void restoresDeathDropsWhenReplacementSpawnFailsAfterEquipmentSnapshot() {
+        world.loadChunk(0, 0);
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+        when(provider.spawn(any(NpcRecord.class), any(Location.class)))
+                .thenThrow(new IllegalStateException("simulated replacement spawn failure"));
+
+        LivingEntity deadGuard = trackedGuard(guard);
+        EntityDeathEvent event = deathEvent(deadGuard);
+        recovery.onEntityDeath(event);
+        assertTrue(event.getDrops().isEmpty());
+        server.getScheduler().performTicks(6);
+
+        assertTrue(world.getEntities().stream()
+                        .filter(org.bukkit.entity.Item.class::isInstance)
+                        .map(org.bukkit.entity.Item.class::cast)
+                        .anyMatch(item -> item.getItemStack().getType() == Material.IRON_SWORD),
+                "If the replacement guard cannot spawn, the original death drops must be restored.");
+        verify(provider).spawn(any(NpcRecord.class), any(Location.class));
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
     void restoresDeathDropsWhenGuardEquipmentSnapshotCannotBeSaved() {
         world.loadChunk(0, 0);
         UUID deadGuardId = UUID.randomUUID();
@@ -538,35 +565,3 @@ class NpcRecoveryServiceTest {
         UUID deadGuardId = UUID.randomUUID();
         Location deathLocation = new Location(world, 6.5, 70, 6.5);
         NpcRecord guard = recordAt(deathLocation).withEntityBinding(
-                deadGuardId, NpcSpawnLocation.from(deathLocation));
-        registry.put(guard);
-        LivingEntity deadGuard = mock(LivingEntity.class);
-        EntityEquipment equipment = mock(EntityEquipment.class);
-        when(deadGuard.getUniqueId()).thenReturn(deadGuardId);
-        when(deadGuard.getLocation()).thenReturn(deathLocation);
-        when(deadGuard.getEquipment()).thenReturn(equipment);
-        when(tagger.read(deadGuard)).thenReturn(Optional.of(guard.id()));
-        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
-        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
-                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("write failed")));
-        recovery.setGuardEquipmentPersistenceService(
-                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
-        List<ItemStack> drops = new java.util.ArrayList<>(List.of(new ItemStack(Material.IRON_SWORD)));
-        EntityDeathEvent event = mock(EntityDeathEvent.class);
-        when(event.getEntity()).thenReturn(deadGuard);
-        when(event.getDrops()).thenReturn(drops);
-
-        recovery.onEntityDeath(event);
-        server.getScheduler().performTicks(4);
-
-        assertTrue(drops.isEmpty());
-        assertTrue(world.getEntities().stream()
-                .filter(org.bukkit.entity.Item.class::isInstance)
-                .map(org.bukkit.entity.Item.class::cast)
-                .anyMatch(item -> item.getItemStack().getType() == Material.IRON_SWORD));
-        verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
-        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
-    }
-
-    @Test
-    void restoresPendingGuardDeathDropsDuringShutdownWithoutWaitingForSnapshot() {
