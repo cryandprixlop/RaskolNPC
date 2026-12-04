@@ -34,7 +34,7 @@ public final class NpcRecoveryService {
     private final Set<NpcId> deathRecoveries = ConcurrentHashMap.newKeySet();
     // Plugin chunk tickets keep the death location available until a failed
     // equipment snapshot can safely restore the vanilla drops.
-    private final Map<ChunkKey, DeathDropTicket> deathDropTickets = new HashMap<>();
+    private final Map<ChunkKey, DeathDropTicketState> deathDropTickets = new HashMap<>();
     private volatile boolean started;
     private GuardEquipmentPersistenceService guardEquipment;
 
@@ -123,9 +123,13 @@ public final class NpcRecoveryService {
                         "Could not hold the guard death chunk; leaving vanilla death drops untouched.");
                 return;
             }
-            boolean accepted = onEntityDeath(deadEntity,
-                    () -> restoreDeathDrops(deathLocation, fallbackDrops),
-                    ticket::release);
+            boolean accepted = onEntityDeath(deadEntity, () -> {
+                try {
+                    restoreDeathDrops(deathLocation, fallbackDrops);
+                } finally {
+                    ticket.release();
+                }
+            }, ticket::release);
             if (accepted) {
                 event.getDrops().clear();
             } else {
@@ -194,16 +198,16 @@ public final class NpcRecoveryService {
         if (!Bukkit.isPrimaryThread() || location == null || location.getWorld() == null) return null;
         Chunk chunk = location.getChunk();
         ChunkKey key = new ChunkKey(chunk.getWorld().getUID(), chunk.getX(), chunk.getZ());
-        DeathDropTicket existing = deathDropTickets.get(key);
+        DeathDropTicketState existing = deathDropTickets.get(key);
         if (existing != null) {
             existing.references++;
-            return existing;
+            return new DeathDropTicket(existing);
         }
         try {
             boolean added = chunk.addPluginChunkTicket(plugin);
-            DeathDropTicket ticket = new DeathDropTicket(key, chunk, added);
-            deathDropTickets.put(key, ticket);
-            return ticket;
+            DeathDropTicketState state = new DeathDropTicketState(key, chunk, added);
+            deathDropTickets.put(key, state);
+            return new DeathDropTicket(state);
         } catch (RuntimeException error) {
             plugin.getLogger().log(Level.SEVERE,
                     "Could not add a temporary plugin chunk ticket for guard death drops.", error);
@@ -211,7 +215,7 @@ public final class NpcRecoveryService {
         }
     }
 
-    private void releaseDeathDropTicket(DeathDropTicket ticket) {
+    private void releaseDeathDropTicket(DeathDropTicketState ticket) {
         if (!Bukkit.isPrimaryThread()) {
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> releaseDeathDropTicket(ticket));
@@ -237,22 +241,30 @@ public final class NpcRecoveryService {
 
     private record ChunkKey(UUID worldId, int x, int z) { }
 
-    private final class DeathDropTicket {
+    private static final class DeathDropTicketState {
         private final ChunkKey key;
         private final Chunk chunk;
         private final boolean ownsTicket;
         private int references = 1;
-        private final AtomicBoolean released = new AtomicBoolean();
 
-        private DeathDropTicket(ChunkKey key, Chunk chunk, boolean ownsTicket) {
+        private DeathDropTicketState(ChunkKey key, Chunk chunk, boolean ownsTicket) {
             this.key = key;
             this.chunk = chunk;
             this.ownsTicket = ownsTicket;
         }
+    }
+
+    private final class DeathDropTicket {
+        private final DeathDropTicketState state;
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        private DeathDropTicket(DeathDropTicketState state) {
+            this.state = state;
+        }
 
         private void release() {
             if (released.compareAndSet(false, true)) {
-                releaseDeathDropTicket(this);
+                releaseDeathDropTicket(state);
             }
         }
     }
