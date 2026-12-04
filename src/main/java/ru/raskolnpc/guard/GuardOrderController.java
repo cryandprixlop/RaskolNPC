@@ -566,7 +566,11 @@ public final class GuardOrderController {
         Material floor = location.clone().subtract(0, 1, 0).getBlock().getType();
         return location.getBlock().isPassable()
                 && location.clone().add(0, 1, 0).getBlock().isPassable()
-                && floor.isSolid()
+                && isSafeGround(feet, head, floor);
+    }
+
+    static boolean isSafeGround(Material feet, Material head, Material floor) {
+        return floor.isSolid()
                 && !isHazardous(feet) && !isHazardous(head) && !isHazardous(floor);
     }
 
