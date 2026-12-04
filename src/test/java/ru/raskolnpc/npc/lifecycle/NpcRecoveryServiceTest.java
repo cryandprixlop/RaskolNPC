@@ -334,6 +334,44 @@ class NpcRecoveryServiceTest {
     }
 
     @Test
+    void leavesVanillaDropsUntouchedWhenDeathChunkTicketCannotBeAcquired() {
+        world.loadChunk(0, 0);
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        LivingEntity deadGuard = trackedGuard(guard);
+        EntityDeathEvent event = deathEvent(deadGuard);
+        when(chunkTicketAccess.add(any(org.bukkit.Chunk.class), eq(plugin)))
+                .thenThrow(new IllegalStateException("ticket unavailable"));
+
+        recovery.onEntityDeath(event);
+
+        assertEquals(1, event.getDrops().size(),
+                "If the death chunk cannot be protected, vanilla drops must remain on the event.");
+        assertEquals(Material.IRON_SWORD, event.getDrops().getFirst().getType());
+        verify(chunkTicketAccess, never()).remove(any(org.bukkit.Chunk.class), eq(plugin));
+        verify(deletions, never()).findPending();
+    }
+
+    @Test
+    void doesNotRemovePreExistingPluginChunkTicketAfterSuccessfulSnapshot() {
+        world.loadChunk(0, 0);
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        registry.put(guard);
+        when(chunkTicketAccess.add(any(org.bukkit.Chunk.class), eq(plugin))).thenReturn(false);
+        when(deletions.findPending())
+                .thenReturn(CompletableFuture.completedFuture(List.of(guard.id())));
+        LivingEntity deadGuard = trackedGuard(guard);
+        EntityDeathEvent event = deathEvent(deadGuard);
+
+        recovery.onEntityDeath(event);
+        server.getScheduler().performTicks(4);
+
+        assertTrue(event.getDrops().isEmpty(),
+                "The already-existing plugin ticket protects the chunk while the snapshot completes.");
+        verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
+        verify(chunkTicketAccess, never()).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
     void restoresDeathDropsWhenGuardEquipmentSnapshotCannotBeSaved() {
         world.loadChunk(0, 0);
         UUID deadGuardId = UUID.randomUUID();
