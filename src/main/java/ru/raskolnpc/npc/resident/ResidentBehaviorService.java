@@ -54,6 +54,7 @@ public final class ResidentBehaviorService {
     private final Map<NpcId, ResidentBehaviorData> cache = new HashMap<>();
     private final Map<NpcId, ResidentProfile> profileCache = new HashMap<>();
     private final Set<NpcId> productionInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<NpcId> needsInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicBoolean loading = new AtomicBoolean();
     private List<NpcRecord> residents = List.of();
     private int cursor;
@@ -257,7 +258,7 @@ public final class ResidentBehaviorService {
                 }
             }
         }
-        processNeedsBatch(day, minute);
+        processNeedsBatch(day, minute, dayNumber, clockWorld);
     }
 
     /**
@@ -278,25 +279,27 @@ public final class ResidentBehaviorService {
     }
 
     /** Advances needs once per in-game day, processing only one configured batch per timer tick. */
-    private void processNeedsBatch(DayOfWeek day, int minute) {
+    private void processNeedsBatch(DayOfWeek day, int minute, long serverDayNumber, World serverClockWorld) {
         int processed = 0;
         while (processed < batchSize && needsCursor < needsQueue.size()) {
             NpcRecord resident = needsQueue.get(needsCursor++);
             processed++;
             needsProcessed.add(resident.id());
             ResidentProfile current = profileCache.get(resident.id());
-            if (current == null) continue;
+            if (current == null || !needsInFlight.add(resident.id())) continue;
             ResidentBehaviorData data = cache.get(resident.id());
             ResidentSchedule.Entry active = null;
+            World needsWorld = serverClockWorld;
+            long needsWorldDay = serverDayNumber;
             if (data != null) {
-                // Loaded residents follow the clock of their own world, matching movement.
-                // Unloaded residents retain the server clock fallback so the daily needs
-                // cycle can still progress without loading chunks or entities.
+                // Loaded residents follow their own world's clock. Unloaded residents
+                // use the server clock without forcing a chunk load.
                 Entity entity = entities.find(resident.id()).orElse(null);
                 if (entity != null && entity.isValid()) {
-                    World residentWorld = entity.getWorld();
+                    needsWorld = entity.getWorld();
+                    needsWorldDay = Math.floorDiv(needsWorld.getFullTime(), 24000L);
                     active = planner.findCurrentAtWorldTime(
-                            data.schedule(), residentWorld.getFullTime(), residentWorld.getTime())
+                            data.schedule(), needsWorld.getFullTime(), needsWorld.getTime())
                             .orElse(null);
                 } else {
                     active = planner.findCurrent(data.schedule(), day, minute).orElse(null);
@@ -305,11 +308,34 @@ public final class ResidentBehaviorService {
             ResidentSchedule.Activity activity = active == null
                     ? ResidentSchedule.Activity.REST : active.activity();
             ResidentProfile updated = needsController.advance(current, activity);
-            profileCache.put(resident.id(), updated);
-            profileRepository.save(updated).whenComplete((ignored, error) -> {
-                if (error != null) plugin.getLogger().log(Level.WARNING,
-                        "Could not persist daily needs for resident " + resident.id(), error);
-            });
+            java.util.UUID needsWorldId = needsWorld.getUID();
+            long persistedWorldDay = needsWorldDay;
+            profileRepository.saveNeedsIfNewDay(updated, needsWorldId, persistedWorldDay)
+                    .whenComplete((saved, error) -> {
+                        Runnable finish = () -> {
+                            needsInFlight.remove(resident.id());
+                            if (error != null) {
+                                plugin.getLogger().log(Level.WARNING,
+                                        "Could not persist daily needs for resident " + resident.id(), error);
+                            } else if (Boolean.TRUE.equals(saved)
+                                    && registry.get(resident.id()).isPresent()) {
+                                profileCache.put(resident.id(), updated);
+                            }
+                        };
+                        if (!plugin.isEnabled()) {
+                            needsInFlight.remove(resident.id());
+                            return;
+                        }
+                        try {
+                            if (Bukkit.isPrimaryThread()) finish.run();
+                            else Bukkit.getScheduler().runTask(plugin, finish);
+                        } catch (RuntimeException schedulingError) {
+                            needsInFlight.remove(resident.id());
+                            plugin.getLogger().log(Level.WARNING,
+                                    "Could not apply persisted resident needs to the runtime cache.",
+                                    schedulingError);
+                        }
+                    });
         }
         if (needsCursor >= needsQueue.size()) {
             needsQueue = List.of();
@@ -345,6 +371,7 @@ public final class ResidentBehaviorService {
         profileCache.clear();
         workActions.clear();
         productionInFlight.clear();
+        needsInFlight.clear();
         residents = List.of();
         cursor = 0;
         behaviorTick = 0;
