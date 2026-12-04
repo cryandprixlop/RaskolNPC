@@ -36,6 +36,7 @@ public final class NpcRecoveryService {
     // Plugin chunk tickets keep the death location available until a failed
     // equipment snapshot can safely restore the vanilla drops.
     private final Map<ChunkKey, DeathDropTicketState> deathDropTickets = new HashMap<>();
+    private final Set<PendingDeathDrops> pendingDeathDrops = ConcurrentHashMap.newKeySet();
     private volatile boolean started;
     private GuardEquipmentPersistenceService guardEquipment;
 
@@ -148,17 +149,14 @@ public final class NpcRecoveryService {
                         "Could not hold the guard death chunk; leaving vanilla death drops untouched.");
                 return;
             }
-            boolean accepted = onEntityDeath(deadEntity, () -> {
-                try {
-                    restoreDeathDrops(deathLocation, fallbackDrops);
-                } finally {
-                    ticket.release();
-                }
-            }, ticket::release);
+            PendingDeathDrops pendingDrops =
+                    new PendingDeathDrops(deathLocation, fallbackDrops, ticket);
+            pendingDeathDrops.add(pendingDrops);
+            boolean accepted = onEntityDeath(deadEntity, pendingDrops::fail, pendingDrops::succeed);
             if (accepted) {
                 event.getDrops().clear();
             } else {
-                ticket.release();
+                pendingDrops.succeed();
             }
             return;
         }
@@ -291,6 +289,51 @@ public final class NpcRecoveryService {
             if (released.compareAndSet(false, true)) {
                 releaseDeathDropTicket(state);
             }
+        }
+    }
+
+    /**
+     * Resolves any death-drop fallback still waiting on an asynchronous equipment save.
+     * During shutdown no replacement guard will be spawned, so original drops must be
+     * restored instead of being silently discarded.
+     */
+    public void shutdown() {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("NPC recovery shutdown must run on the server thread.");
+        }
+        for (PendingDeathDrops pending : List.copyOf(pendingDeathDrops)) {
+            pending.fail();
+        }
+    }
+
+    private final class PendingDeathDrops {
+        private final Location location;
+        private final List<org.bukkit.inventory.ItemStack> drops;
+        private final DeathDropTicket ticket;
+        private final AtomicBoolean resolved = new AtomicBoolean();
+
+        private PendingDeathDrops(Location location,
+                                  List<org.bukkit.inventory.ItemStack> drops,
+                                  DeathDropTicket ticket) {
+            this.location = location.clone();
+            this.drops = drops.stream().map(org.bukkit.inventory.ItemStack::clone).toList();
+            this.ticket = ticket;
+        }
+
+        private void fail() {
+            if (!resolved.compareAndSet(false, true)) return;
+            pendingDeathDrops.remove(this);
+            try {
+                restoreDeathDrops(location, drops);
+            } finally {
+                ticket.release();
+            }
+        }
+
+        private void succeed() {
+            if (!resolved.compareAndSet(false, true)) return;
+            pendingDeathDrops.remove(this);
+            ticket.release();
         }
     }
 
