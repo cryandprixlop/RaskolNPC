@@ -265,6 +265,36 @@ public final class NpcEntityManager {
      * RaskolNPC. A cancelled spawn cannot be tagged by the provider because
      * World#spawnEntity may return no live entity.
      */
+    /**
+     * Records cancellation state at a specific event priority to narrow down
+     * which group of handlers first cancels an NPC-compatible custom spawn.
+     */
+    public void reportSpawnCancellationCheckpoint(
+            org.bukkit.event.entity.CreatureSpawnEvent event,
+            org.bukkit.event.EventPriority priority) {
+        if (event == null
+                || event.getSpawnReason()
+                    != org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM) {
+            return;
+        }
+        org.bukkit.entity.EntityType type = event.getEntityType();
+        if (type != org.bukkit.entity.EntityType.VILLAGER
+                && type != org.bukkit.entity.EntityType.IRON_GOLEM
+                && type != org.bukkit.entity.EntityType.WOLF) {
+            return;
+        }
+        if (!event.isCancelled()) return;
+        Location location = event.getLocation();
+        plugin.getLogger().warning("NPC-compatible spawn is cancelled by priority checkpoint: "
+                + "priority=" + priority.name()
+                + ", type=" + type
+                + ", world=" + (location.getWorld() == null
+                        ? "unknown" : location.getWorld().getName())
+                + ", position=" + location.getBlockX() + ","
+                + location.getBlockY() + "," + location.getBlockZ()
+                + ". This identifies the priority stage, not the plugin.");
+    }
+
     public void reportCancelledNpcCompatibleSpawn(
             org.bukkit.event.entity.CreatureSpawnEvent event) {
         if (event == null || !event.isCancelled()
