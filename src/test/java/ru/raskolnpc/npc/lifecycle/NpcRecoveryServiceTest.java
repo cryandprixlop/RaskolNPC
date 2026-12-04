@@ -517,6 +517,37 @@ class NpcRecoveryServiceTest {
     }
 
     @Test
+    void doesNotRespawnGuardWhenSnapshotCompletesAfterShutdown() {
+        world.loadChunk(0, 0);
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        CompletableFuture<Void> pendingSave = new CompletableFuture<>();
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class))).thenReturn(pendingSave);
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+
+        LivingEntity deadGuard = trackedGuard(guard);
+        EntityDeathEvent event = deathEvent(deadGuard);
+        recovery.onEntityDeath(event);
+        assertTrue(event.getDrops().isEmpty());
+
+        recovery.shutdown();
+        server.getScheduler().performTicks(2);
+        pendingSave.complete(null);
+        server.getScheduler().performTicks(4);
+
+        verifyNoInteractions(provider);
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+        long swordDrops = world.getEntities().stream()
+                .filter(org.bukkit.entity.Item.class::isInstance)
+                .map(org.bukkit.entity.Item.class::cast)
+                .filter(item -> item.getItemStack().getType() == Material.IRON_SWORD)
+                .count();
+        assertEquals(1, swordDrops,
+                "A successful late snapshot must not respawn the guard or consume shutdown fallback drops.");
+    }
+
+    @Test
     void doesNotRespawnGuardWhenEquipmentSnapshotCannotBeSaved() {
         world.loadChunk(0, 0);
         UUID deadGuardId = UUID.randomUUID();
