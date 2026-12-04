@@ -517,6 +517,19 @@ class NpcRecoveryServiceTest {
     }
 
     @Test
+    void doesNotStartRecoveryOrProcessChunkLoadsAfterShutdown() {
+        recovery.shutdown();
+
+        CompletableFuture<Void> rejected = recovery.recover();
+        assertThrows(java.util.concurrent.CompletionException.class, rejected::join);
+
+        recovery.onEntitiesLoad(world.getChunkAt(0, 0), List.of());
+
+        verifyNoInteractions(provider);
+        verify(deletions, never()).findPending();
+    }
+
+    @Test
     void doesNotRespawnGuardWhenSnapshotCompletesAfterShutdown() {
         world.loadChunk(0, 0);
         GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
