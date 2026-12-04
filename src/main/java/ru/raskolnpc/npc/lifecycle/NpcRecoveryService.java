@@ -155,7 +155,8 @@ public final class NpcRecoveryService {
             PendingDeathDrops pendingDrops =
                     new PendingDeathDrops(deathLocation, fallbackDrops, ticket);
             pendingDeathDrops.add(pendingDrops);
-            boolean accepted = onEntityDeath(deadEntity, pendingDrops::fail, pendingDrops::succeed);
+            boolean accepted = onEntityDeath(deadEntity, pendingDrops::fail,
+                    pendingDrops::fail, pendingDrops::succeed);
             if (accepted) {
                 event.getDrops().clear();
             } else {
@@ -171,14 +172,13 @@ public final class NpcRecoveryService {
     }
 
     private void onEntityDeath(Entity deadEntity, Runnable onSnapshotFailure) {
-        onEntityDeath(deadEntity, onSnapshotFailure, () -> { });
+        onEntityDeath(deadEntity, onSnapshotFailure, () -> { }, () -> { });
     }
 
     private boolean onEntityDeath(Entity deadEntity, Runnable onSnapshotFailure,
-                                  Runnable onSnapshotSuccess) {
+                                  Runnable onRecoveryFailure, Runnable onRecoverySuccess) {
         if (!Bukkit.isPrimaryThread() || !plugin.isEnabled() || shuttingDown) return false;
-        var taggedId = entities.getNpcId(deadEntity);
-        if (taggedId.isEmpty()) return false;
+        var taggedId = entities.getNpcId(deadEntity);        if (taggedId.isEmpty()) return false;
         NpcId id = taggedId.get();
         entities.untrack(deadEntity);
         NpcRecord record = registry.get(id).orElse(null);
@@ -208,17 +208,7 @@ public final class NpcRecoveryService {
                 return;
             }
             if (!plugin.isEnabled() || shuttingDown) return;
-            runOnMainThread(() -> {
-                if (!plugin.isEnabled() || shuttingDown) return CompletableFuture.completedFuture(null);
-                onSnapshotSuccess.run();
-                return CompletableFuture.completedFuture(null);
-            }).exceptionally(releaseError -> {
-                if (plugin.isEnabled() && !shuttingDown) plugin.getLogger().log(Level.WARNING,
-                        "Could not release guard death chunk ticket: " + id, releaseError);
-                return null;
-            });
-            if (!plugin.isEnabled() || shuttingDown) return;
-            continueDeathRecovery(deadEntity, id);
+            continueDeathRecovery(deadEntity, id, onRecoveryFailure, onRecoverySuccess);
         });
         return true;
     }
@@ -358,25 +348,31 @@ public final class NpcRecoveryService {
             }
         }
     }
-
-    private void continueDeathRecovery(Entity deadEntity, NpcId id) {
+    private void continueDeathRecovery(Entity deadEntity, NpcId id,
+                                       Runnable onRecoveryFailure, Runnable onRecoverySuccess) {
         deletions.findPending().whenComplete((pendingIds, error) -> {
             if (error != null) {
                 deathRecoveries.remove(id);
                 if (plugin.isEnabled()) {
                     plugin.getLogger().log(Level.SEVERE,
                             "Could not check deletion state after NPC death: " + id, error);
+                    runOnMainThread(() -> {
+                        onRecoveryFailure.run();
+                        return CompletableFuture.completedFuture(null);
+                    });
                 }
                 return;
             }
             runOnMainThread(() -> {
                 if (!plugin.isEnabled() || shuttingDown) {
+                    onRecoveryFailure.run();
                     return CompletableFuture.completedFuture(null);
                 }
                 NpcRecord current = registry.get(id).orElse(null);
                 if (pendingIds.contains(id) || current == null
                         || current.state() != NpcState.ACTIVE
                         || !deadEntity.getUniqueId().equals(current.entityUuid())) {
+                    onRecoveryFailure.run();
                     return CompletableFuture.completedFuture(null);
                 }
                 Location location = current.spawnLocation() == null
@@ -384,14 +380,29 @@ public final class NpcRecoveryService {
                 if (location == null || location.getWorld() == null
                         || !location.getWorld().isChunkLoaded(
                                 location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
+                    onRecoveryFailure.run();
                     return CompletableFuture.completedFuture(null);
                 }
-                return spawnAndRestoreEquipment(current, location).thenApply(restored -> null);
+                return spawnAndRestoreEquipment(current, location).thenCompose(restored ->
+                        runOnMainThread(() -> {
+                            if (!plugin.isEnabled() || shuttingDown) {
+                                onRecoveryFailure.run();
+                            } else {
+                                onRecoverySuccess.run();
+                            }
+                            return CompletableFuture.completedFuture(null);
+                        }));
             }).whenComplete((ignored, recoveryError) -> {
                 deathRecoveries.remove(id);
-                if (recoveryError != null && plugin.isEnabled()) {
-                    plugin.getLogger().log(Level.SEVERE,
-                            "Could not restore NPC after entity death: " + id, recoveryError);
+                if (recoveryError != null) {
+                    if (plugin.isEnabled()) {
+                        plugin.getLogger().log(Level.SEVERE,
+                                "Could not restore NPC after entity death: " + id, recoveryError);
+                        runOnMainThread(() -> {
+                            onRecoveryFailure.run();
+                            return CompletableFuture.completedFuture(null);
+                        });
+                    }
                 }
             });
         });
