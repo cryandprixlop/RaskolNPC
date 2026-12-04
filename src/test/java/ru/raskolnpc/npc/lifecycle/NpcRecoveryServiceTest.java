@@ -453,6 +453,35 @@ class NpcRecoveryServiceTest {
     }
 
     @Test
+    void restoresDeathDropsWhenEquipmentSnapshotThrowsSynchronously() {
+        world.loadChunk(0, 0);
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+
+        LivingEntity deadGuard = trackedGuard(guard);
+        when(deadGuard.getEquipment().getItemInMainHand())
+                .thenThrow(new IllegalStateException("simulated equipment serialization failure"));
+        EntityDeathEvent event = deathEvent(deadGuard);
+
+        recovery.onEntityDeath(event);
+        assertTrue(event.getDrops().isEmpty(),
+                "Drops are held until the synchronous snapshot failure is handled.");
+        server.getScheduler().performTicks(5);
+
+        assertTrue(world.getEntities().stream()
+                        .filter(org.bukkit.entity.Item.class::isInstance)
+                        .map(org.bukkit.entity.Item.class::cast)
+                        .filter(item -> item.getItemStack().getType() == Material.IRON_SWORD)
+                        .count() == 1,
+                "The original death drop must be restored exactly once.");
+        verifyNoInteractions(equipmentRepository);
+        verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
     void restoresDeathDropsWhenGuardEquipmentSnapshotCannotBeSaved() {
         world.loadChunk(0, 0);
         UUID deadGuardId = UUID.randomUUID();
