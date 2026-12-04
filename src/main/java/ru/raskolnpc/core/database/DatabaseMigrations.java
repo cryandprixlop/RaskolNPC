@@ -5,7 +5,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 public final class DatabaseMigrations {
-    private static final int CURRENT_SCHEMA_VERSION = 24;
+    private static final int CURRENT_SCHEMA_VERSION = 25;
 
     private DatabaseMigrations() {
     }
@@ -52,6 +52,7 @@ public final class DatabaseMigrations {
         if (!isApplied(connection, 22)) applyResidentProfessionChangeSchema(connection);
         if (!isApplied(connection, 23)) applyResidentProfessionRequestSchema(connection);
         if (!isApplied(connection, 24)) applyGuardEquipmentSchema(connection);
+        if (!isApplied(connection, 25)) applyResidentNeedsDaySchema(connection);
     }
 
     private static void validateMigrationHistory(Connection connection, int installedVersion)
@@ -1106,6 +1107,35 @@ public final class DatabaseMigrations {
                     )
                     """);
             statement.execute("INSERT INTO schema_migrations(version) VALUES (24)");
+            connection.commit();
+        } catch (SQLException | RuntimeException | Error exception) {
+            failure = exception;
+            try { connection.rollback(); }
+            catch (SQLException rollbackException) { exception.addSuppressed(rollbackException); }
+            throw exception;
+        } finally {
+            try { connection.setAutoCommit(previousAutoCommit); }
+            catch (SQLException restoreException) {
+                if (failure != null) failure.addSuppressed(restoreException);
+                else throw restoreException;
+            }
+        }
+    }
+
+    /** Prevents daily resident needs from being applied more than once per world day, including after restarts. */
+    private static void applyResidentNeedsDaySchema(Connection connection) throws SQLException {
+        boolean previousAutoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        Throwable failure = null;
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    CREATE TABLE resident_needs_days (
+                        npc_id TEXT PRIMARY KEY REFERENCES resident_profiles(npc_id) ON DELETE CASCADE,
+                        world_uuid TEXT NOT NULL,
+                        last_world_day INTEGER NOT NULL CHECK (last_world_day >= 0)
+                    )
+                    """);
+            statement.execute("INSERT INTO schema_migrations(version) VALUES (25)");
             connection.commit();
         } catch (SQLException | RuntimeException | Error exception) {
             failure = exception;
