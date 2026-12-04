@@ -393,7 +393,7 @@ public final class GuardOrderController {
 
         // Preserve the cheap sidestep for a single blocked step. If both sides are
         // blocked, use a bounded route search rather than repeatedly stalling.
-        Location sidestep = findSidestep(current, dx, dz, step);
+        Location sidestep = findSidestep(guard, current, dx, dz, step);
         if (sidestep != null && hasTerritoryAccess(sidestep, guard.nationId())) {
             routes.remove(guard.id());
             sidestep.setYaw(current.getYaw());
@@ -525,16 +525,19 @@ public final class GuardOrderController {
         return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
-    private Location findSidestep(Location current, double dx, double dz, double step) {
+    private Location findSidestep(NpcRecord guard, Location current,
+                                  double dx, double dz, double step) {
         double horizontalLength = Math.sqrt(dx * dx + dz * dz);
         if (horizontalLength < 0.001) return null;
         double sideX = -dz / horizontalLength;
         double sideZ = dx / horizontalLength;
         Location first = current.clone().add(sideX * step, 0, sideZ * step);
         if (first.getWorld().isChunkLoaded(first.getBlockX() >> 4, first.getBlockZ() >> 4)
+                && hasTerritoryAccess(first, guard.nationId())
                 && isPassableStep(first)) return first;
         Location second = current.clone().add(-sideX * step, 0, -sideZ * step);
         if (second.getWorld().isChunkLoaded(second.getBlockX() >> 4, second.getBlockZ() >> 4)
+                && hasTerritoryAccess(second, guard.nationId())
                 && isPassableStep(second)) return second;
         return null;
     }
