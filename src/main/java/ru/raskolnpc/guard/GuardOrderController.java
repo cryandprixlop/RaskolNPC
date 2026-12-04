@@ -17,6 +17,11 @@ import ru.raskolnpc.npc.model.NpcState;
 import ru.raskolnpc.npc.registry.NpcRegistry;
 
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.PriorityQueue;
+import java.util.UUID;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.Objects;
@@ -28,6 +33,44 @@ import java.util.logging.Level;
  * It never loads chunks and advances movement only through passable blocks.
  */
 public final class GuardOrderController {
+    private static final int MAX_ROUTE_NODES = 96;
+    private static final int MAX_ROUTE_RADIUS = 8;
+    private static final int[][] ROUTE_DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+    private static final class RouteNode {
+        private final int x;
+        private final int z;
+        private final int steps;
+        private final long key;
+        private final int score;
+        private final double distanceToGoal;
+
+        private RouteNode(int x, int z, int steps, int goalX, int goalZ) {
+            this.x = x;
+            this.z = z;
+            this.steps = steps;
+            this.key = routeKey(x, z);
+            int dx = goalX - x;
+            int dz = goalZ - z;
+            this.score = steps + Math.abs(dx) + Math.abs(dz);
+            this.distanceToGoal = (double) dx * dx + (double) dz * dz;
+        }
+    }
+
+    private static final class GuardRoute {
+        private final UUID worldId;
+        private final int targetX;
+        private final int targetZ;
+        private final List<Location> waypoints;
+        private int index;
+
+        private GuardRoute(UUID worldId, int targetX, int targetZ, List<Location> waypoints) {
+            this.worldId = worldId;
+            this.targetX = targetX;
+            this.targetZ = targetZ;
+            this.waypoints = waypoints;
+        }
+    }
     private final Plugin plugin;
     private final NpcRegistry registry;
     private final NpcEntityManager entities;
@@ -43,6 +86,7 @@ public final class GuardOrderController {
     private Predicate<Location> passabilityCheck = this::isPassableOnServer;
     private final Map<ru.raskolnpc.npc.model.NpcId, Integer> patrolIndices =
             new ConcurrentHashMap<>();
+    private final Map<ru.raskolnpc.npc.model.NpcId, GuardRoute> routes = new ConcurrentHashMap<>();
     private BukkitTask task;
     private int cursor;
 
@@ -133,6 +177,8 @@ public final class GuardOrderController {
             task.cancel();
             task = null;
         }
+        routes.clear();
+        patrolIndices.clear();
     }
 
     /** Configures the optional bounded pursuit policy before the controller starts. */
@@ -188,6 +234,7 @@ public final class GuardOrderController {
                 .map(NpcRecord::id)
                 .collect(java.util.stream.Collectors.toSet());
         patrolIndices.keySet().retainAll(activeGuardIds);
+        routes.keySet().retainAll(activeGuardIds);
         Map<ru.raskolnpc.npc.model.NpcId, GuardOrder> activeOrders = new java.util.HashMap<>();
         for (GuardOrder order : orders.snapshot()) activeOrders.put(order.npcId(), order);
         int count = Math.min(batchSize, guards.size());
@@ -316,25 +363,165 @@ public final class GuardOrderController {
     private void moveOneStep(NpcRecord guard, Entity entity, Location target) {
         Location current = entity.getLocation();
         if (current.getWorld() == null || target.getWorld() == null
-                || !current.getWorld().equals(target.getWorld())) return;
+                || !current.getWorld().equals(target.getWorld())) {
+            routes.remove(guard.id());
+            return;
+        }
         World world = current.getWorld();
         double dx = target.getX() - current.getX();
         double dy = target.getY() - current.getY();
         double dz = target.getZ() - current.getZ();
         double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (distance < 0.15) return;
+        if (distance < 0.15) {
+            routes.remove(guard.id());
+            return;
+        }
         double step = Math.min(movementStep, distance);
         Location next = current.clone().add(dx / distance * step,
                 dy / distance * step, dz / distance * step);
         if (!world.isChunkLoaded(next.getBlockX() >> 4, next.getBlockZ() >> 4)) return;
-        // Check the intended step before querying blocks: territory lookup failures must
-        // stop movement immediately, without attempting a fallback step.
+        // Never inspect blocks or attempt a fallback outside the hiring Nation.
         if (!hasTerritoryAccess(next, guard.nationId())) return;
-        Location destination = isPassableStep(next) ? next : findSidestep(current, dx, dz, step);
-        if (destination == null || !hasTerritoryAccess(destination, guard.nationId())) return;
-        destination.setYaw(current.getYaw());
-        destination.setPitch(current.getPitch());
-        entity.teleport(destination);
+        if (isPassableStep(next)) {
+            routes.remove(guard.id());
+            next.setYaw(current.getYaw());
+            next.setPitch(current.getPitch());
+            entity.teleport(next);
+            return;
+        }
+
+        // Preserve the cheap sidestep for a single blocked step. If both sides are
+        // blocked, use a bounded route search rather than repeatedly stalling.
+        Location sidestep = findSidestep(current, dx, dz, step);
+        if (sidestep != null && hasTerritoryAccess(sidestep, guard.nationId())) {
+            routes.remove(guard.id());
+            sidestep.setYaw(current.getYaw());
+            sidestep.setPitch(current.getPitch());
+            entity.teleport(sidestep);
+            return;
+        }
+        followOrFindRoute(guard, entity, current, target, world);
+    }
+
+    private void followOrFindRoute(NpcRecord guard, Entity entity, Location current,
+                                   Location target, World world) {
+        int targetX = target.getBlockX();
+        int targetZ = target.getBlockZ();
+        GuardRoute route = routes.get(guard.id());
+        if (route == null || !route.worldId.equals(world.getUID())
+                || route.targetX != targetX || route.targetZ != targetZ) {
+            route = findRoute(guard, current, target, world);
+            if (route == null) {
+                routes.remove(guard.id());
+                return;
+            }
+            routes.put(guard.id(), route);
+        }
+
+        while (route.index < route.waypoints.size()) {
+            Location waypoint = route.waypoints.get(route.index);
+            double wx = waypoint.getX() - current.getX();
+            double wz = waypoint.getZ() - current.getZ();
+            double horizontalDistance = Math.sqrt(wx * wx + wz * wz);
+            if (horizontalDistance <= 0.3) {
+                route.index++;
+                continue;
+            }
+            Location next = current.clone().add(
+                    wx / horizontalDistance * Math.min(movementStep, horizontalDistance),
+                    0.0,
+                    wz / horizontalDistance * Math.min(movementStep, horizontalDistance));
+            if (!world.isChunkLoaded(next.getBlockX() >> 4, next.getBlockZ() >> 4)
+                    || !hasTerritoryAccess(next, guard.nationId())
+                    || !isPassableStep(next)) {
+                routes.remove(guard.id());
+                return;
+            }
+            next.setYaw(current.getYaw());
+            next.setPitch(current.getPitch());
+            if (!entity.teleport(next)) routes.remove(guard.id());
+            return;
+        }
+        routes.remove(guard.id());
+    }
+
+    /**
+     * Finds a short local route around obstacles. Search is bounded by node count and
+     * radius, and every candidate is checked for loaded chunks, passability and Nation
+     * territory before any block is inspected.
+     */
+    private GuardRoute findRoute(NpcRecord guard, Location current,
+                                 Location target, World world) {
+        if (Math.abs(target.getY() - current.getY()) > 1.0) return null;
+        int startX = current.getBlockX();
+        int startZ = current.getBlockZ();
+        int targetX = startX + clamp(target.getBlockX() - startX, -6, 6);
+        int targetZ = startZ + clamp(target.getBlockZ() - startZ, -6, 6);
+        if (targetX == startX && targetZ == startZ) return null;
+
+        PriorityQueue<RouteNode> open = new PriorityQueue<>(
+                java.util.Comparator.comparingInt((RouteNode node) -> node.score)
+                        .thenComparingDouble(node -> node.distanceToGoal)
+                        .thenComparingInt(node -> node.steps));
+        Map<Long, Long> parents = new HashMap<>();
+        Map<Long, Integer> costs = new HashMap<>();
+        RouteNode start = new RouteNode(startX, startZ, 0, targetX, targetZ);
+        open.add(start);
+        parents.put(start.key, start.key);
+        costs.put(start.key, 0);
+        RouteNode found = null;
+        int inspected = 0;
+
+        while (!open.isEmpty() && inspected < MAX_ROUTE_NODES) {
+            RouteNode node = open.remove();
+            if (node.steps != costs.getOrDefault(node.key, Integer.MAX_VALUE)) continue;
+            inspected++;
+            if (node.x == targetX && node.z == targetZ) {
+                found = node;
+                break;
+            }
+            for (int[] direction : ROUTE_DIRECTIONS) {
+                int nextX = node.x + direction[0];
+                int nextZ = node.z + direction[1];
+                if (Math.abs(nextX - startX) > MAX_ROUTE_RADIUS
+                        || Math.abs(nextZ - startZ) > MAX_ROUTE_RADIUS) continue;
+                long nextKey = routeKey(nextX, nextZ);
+                int nextCost = node.steps + 1;
+                if (nextCost >= costs.getOrDefault(nextKey, Integer.MAX_VALUE)) continue;
+                Location candidate = new Location(world, nextX + 0.5,
+                        current.getY(), nextZ + 0.5, current.getYaw(), current.getPitch());
+                if (!world.isChunkLoaded(nextX >> 4, nextZ >> 4)
+                        || !hasTerritoryAccess(candidate, guard.nationId())
+                        || !isPassableStep(candidate)) continue;
+                parents.put(nextKey, node.key);
+                costs.put(nextKey, nextCost);
+                open.add(new RouteNode(nextX, nextZ, nextCost, targetX, targetZ));
+            }
+        }
+        if (found == null) return null;
+
+        List<Location> reversed = new ArrayList<>();
+        long cursor = found.key;
+        while (cursor != start.key) {
+            int x = (int) (cursor >> 32);
+            int z = (int) cursor;
+            reversed.add(new Location(world, x + 0.5, current.getY(), z + 0.5,
+                    current.getYaw(), current.getPitch()));
+            Long parent = parents.get(cursor);
+            if (parent == null || parent == cursor) return null;
+            cursor = parent;
+        }
+        java.util.Collections.reverse(reversed);
+        return reversed.isEmpty() ? null : new GuardRoute(
+                world.getUID(), target.getBlockX(), target.getBlockZ(), reversed);
+    }
+
+    private static int clamp(int value, int minimum, int maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
+    }
+
+    private static long routeKey(int x, int z) {
+        return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
     private Location findSidestep(Location current, double dx, double dz, double step) {
