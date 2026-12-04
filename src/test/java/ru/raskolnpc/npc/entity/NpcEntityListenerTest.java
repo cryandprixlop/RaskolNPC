@@ -9,6 +9,19 @@ import static org.mockito.Mockito.*;
 
 class NpcEntityListenerTest {
     @Test
+    void reportsCancelledCreatureSpawnForNpcDiagnostics() {
+        NpcEntityManager manager = mock(NpcEntityManager.class);
+        NpcRecoveryService recovery = mock(NpcRecoveryService.class);
+        NpcEntityListener listener = new NpcEntityListener(manager, recovery);
+        org.bukkit.event.entity.CreatureSpawnEvent event =
+                mock(org.bukkit.event.entity.CreatureSpawnEvent.class);
+
+        listener.onCreatureSpawn(event);
+
+        verify(manager).reportCancelledNpcCompatibleSpawn(event);
+    }
+
+    @Test
     void reportsRemovalCauseForTaggedNpcDiagnostics() {
         NpcEntityManager manager = mock(NpcEntityManager.class);
         NpcRecoveryService recovery = mock(NpcRecoveryService.class);
