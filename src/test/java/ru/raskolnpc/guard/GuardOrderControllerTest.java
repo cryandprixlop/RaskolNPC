@@ -929,6 +929,30 @@ class GuardOrderControllerTest {
 
     
     @Test
+    void checksNationAccessBeforeInspectingSidestepBlocks() {
+        when(entity.getLocation()).thenReturn(new Location(world, 1.5, 64, 0.5));
+        GuardMoraleService morale = mock(GuardMoraleService.class);
+        when(morale.isRetreating(guard.id())).thenReturn(true);
+
+        java.util.concurrent.atomic.AtomicBoolean inspectedOutsideNation =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        GuardOrderController controller =
+                createController(plugin, registry, entities, orders, 4, 0.6);
+        controller.setMoraleService(morale);
+        controller.setTerritoryAccess((location, nationId) -> location.getX() <= 1.0);
+        controller.setPassabilityCheck(location -> {
+            if (location.getX() > 1.0) inspectedOutsideNation.set(true);
+            return false;
+        });
+
+        controller.tick();
+
+        assertFalse(inspectedOutsideNation.get(),
+                "Sidestep candidates outside the hiring Nation must not be inspected.");
+        verify(entity, never()).teleport(any(Location.class));
+    }
+
+    @Test
     void doesNotMoveWhenPassabilityCheckFails() {
         when(entity.getLocation()).thenReturn(new Location(world, 3.5, 64, 0.5));
         GuardOrderController controller =
