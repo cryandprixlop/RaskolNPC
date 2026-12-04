@@ -31,6 +31,21 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class GuardOrderControllerTest {
+    @Test
+    void rejectsUnsafeGroundAndHazardsForGuardMovement() {
+        assertTrue(GuardOrderController.isSafeGround(
+                org.bukkit.Material.AIR, org.bukkit.Material.AIR, org.bukkit.Material.STONE));
+        assertFalse(GuardOrderController.isSafeGround(
+                org.bukkit.Material.AIR, org.bukkit.Material.AIR, org.bukkit.Material.AIR));
+        assertFalse(GuardOrderController.isSafeGround(
+                org.bukkit.Material.AIR, org.bukkit.Material.AIR, org.bukkit.Material.MAGMA_BLOCK));
+        assertFalse(GuardOrderController.isSafeGround(
+                org.bukkit.Material.FIRE, org.bukkit.Material.AIR, org.bukkit.Material.STONE));
+        assertFalse(GuardOrderController.isSafeGround(
+                org.bukkit.Material.AIR, org.bukkit.Material.POWDER_SNOW, org.bukkit.Material.STONE));
+    }
+
+
     private ServerMock server;
     private org.bukkit.plugin.Plugin plugin;
     private World world;
