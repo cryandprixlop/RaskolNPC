@@ -13,6 +13,9 @@ import java.util.concurrent.CompletableFuture;
 public interface ResidentProfileRepository {
     CompletableFuture<Void> save(ResidentProfile profile);
 
+    /** Atomically persists daily needs only if this resident has not advanced in the given world day. */
+    CompletableFuture<Boolean> saveNeedsIfNewDay(ResidentProfile profile, java.util.UUID worldId, long worldDay);
+
     CompletableFuture<Optional<ResidentProfile>> findByNpcId(NpcId npcId);
 
     /** Loads all resident profiles in a bounded number of database queries. */
