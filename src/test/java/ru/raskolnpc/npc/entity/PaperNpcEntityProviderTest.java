@@ -43,6 +43,7 @@ class PaperNpcEntityProviderTest {
         Mob entity = mock(Mob.class);
         Location location = new Location(world, 4, 70, 8);
         when(world.spawnEntity(location, EntityType.IRON_GOLEM, false)).thenReturn(entity);
+        when(entity.isValid()).thenReturn(true);
 
         Entity spawned = provider.spawn(record, location);
 
@@ -63,11 +64,28 @@ class PaperNpcEntityProviderTest {
         verifyNoInteractions(world, tagger);
     }
 
+
+    @Test
+    void rejectsEntityRemovedByAnotherPluginDuringSpawnBeforeTagging() {
+        NpcRecord record = NpcRecord.create(NpcType.RESIDENT, "Mira", null, null, null, null);
+        Entity entity = mock(Entity.class);
+        Location location = new Location(world, 4, 70, 8);
+        when(world.spawnEntity(location, EntityType.VILLAGER, false)).thenReturn(entity);
+        when(entity.isValid()).thenReturn(false);
+        when(entity.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+
+        assertThrows(NpcEntityException.class, () -> provider.spawn(record, location));
+
+        verify(tagger, never()).tag(any(), any());
+        verify(plugin).getLogger();
+    }
+
     private void assertSpawn(NpcType npcType, EntityType expectedType) {
         NpcRecord record = NpcRecord.create(npcType, "Test NPC", null, null, null, null);
         Entity entity = mock(Entity.class);
         Location location = new Location(world, 0, 65, 0);
         when(world.spawnEntity(location, expectedType, false)).thenReturn(entity);
+        when(entity.isValid()).thenReturn(true);
 
         Entity spawned = provider.spawn(record, location);
 
