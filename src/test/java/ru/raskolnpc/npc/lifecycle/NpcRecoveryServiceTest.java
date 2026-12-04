@@ -287,6 +287,7 @@ class NpcRecoveryServiceTest {
         LivingEntity deadGuard = mock(LivingEntity.class);
         UUID deadGuardId = UUID.randomUUID();
         when(deadGuard.getUniqueId()).thenReturn(deadGuardId);
+        when(deadGuard.getLocation()).thenReturn(new Location(world, 2, 65, 2));
         NpcRecord guard = recordAt(new Location(world, 2, 65, 2))
                 .withEntityBinding(deadGuardId, NpcSpawnLocation.from(
                         new Location(world, 2, 65, 2)));
