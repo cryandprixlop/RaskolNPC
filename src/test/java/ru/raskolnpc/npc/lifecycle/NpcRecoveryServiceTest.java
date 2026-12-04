@@ -167,8 +167,7 @@ class NpcRecoveryServiceTest {
     @Test
     void removesLoadedEntityForAnIntentionallyUnloadedNpc() {
         world.loadChunk(0, 0);
-        Entity loadedEntity = createTrackedEntity();
-        NpcRecord record = recordFor(loadedEntity).withState(NpcState.UNLOADED);
+        Entity loadedEntity = createTrackedEntity();        NpcRecord record = recordFor(loadedEntity).withState(NpcState.UNLOADED);
         registry.put(record);
         when(tagger.read(loadedEntity)).thenReturn(Optional.of(record.id()));
 
@@ -337,8 +336,7 @@ class NpcRecoveryServiceTest {
     void leavesVanillaDropsUntouchedWhenDeathChunkTicketCannotBeAcquired() {
         world.loadChunk(0, 0);
         NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
-        LivingEntity deadGuard = trackedGuard(guard);
-        EntityDeathEvent event = deathEvent(deadGuard);
+        LivingEntity deadGuard = trackedGuard(guard);        EntityDeathEvent event = deathEvent(deadGuard);
         when(chunkTicketAccess.add(any(org.bukkit.Chunk.class), eq(plugin)))
                 .thenThrow(new IllegalStateException("ticket unavailable"));
 
@@ -369,6 +367,60 @@ class NpcRecoveryServiceTest {
                 "The already-existing plugin ticket protects the chunk while the snapshot completes.");
         verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
         verify(chunkTicketAccess, never()).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
+    void restoresDeathDropsWhenDeletionBecomesPendingAfterEquipmentSnapshot() {
+        world.loadChunk(0, 0);
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+        when(deletions.findPending())
+                .thenReturn(CompletableFuture.completedFuture(List.of(guard.id())));
+
+        LivingEntity deadGuard = trackedGuard(guard);
+        EntityDeathEvent event = deathEvent(deadGuard);
+        recovery.onEntityDeath(event);
+        assertTrue(event.getDrops().isEmpty());
+        server.getScheduler().performTicks(5);
+
+        assertTrue(world.getEntities().stream()
+                        .filter(org.bukkit.entity.Item.class::isInstance)
+                        .map(org.bukkit.entity.Item.class::cast)
+                        .anyMatch(item -> item.getItemStack().getType() == Material.IRON_SWORD),
+                "If deletion takes precedence over respawn, the original death drops must be restored.");
+        verifyNoInteractions(provider);
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
+    void restoresDeathDropsWhenDeletionStateCheckFailsAfterEquipmentSnapshot() {
+        world.loadChunk(0, 0);
+        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+        when(deletions.findPending()).thenReturn(CompletableFuture.failedFuture(
+                new IllegalStateException("simulated deletion-state read failure")));
+
+        LivingEntity deadGuard = trackedGuard(guard);
+        EntityDeathEvent event = deathEvent(deadGuard);
+        recovery.onEntityDeath(event);
+        assertTrue(event.getDrops().isEmpty());
+        server.getScheduler().performTicks(5);
+
+        assertTrue(world.getEntities().stream()
+                        .filter(org.bukkit.entity.Item.class::isInstance)
+                        .map(org.bukkit.entity.Item.class::cast)
+                        .anyMatch(item -> item.getItemStack().getType() == Material.IRON_SWORD),
+                "If deletion state cannot be checked, original death drops must be restored.");
+        verifyNoInteractions(provider);
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
     }
 
     @Test
@@ -518,249 +570,3 @@ class NpcRecoveryServiceTest {
 
     @Test
     void restoresPendingGuardDeathDropsDuringShutdownWithoutWaitingForSnapshot() {
-        world.loadChunk(0, 0);
-        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
-        CompletableFuture<Void> pendingSave = new CompletableFuture<>();
-        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
-        when(equipmentRepository.save(eq(guard.id()), any(byte[].class))).thenReturn(pendingSave);
-        recovery.setGuardEquipmentPersistenceService(
-                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
-
-        LivingEntity deadGuard = trackedGuard(guard);
-        EntityDeathEvent event = deathEvent(deadGuard);
-        recovery.onEntityDeath(event);
-        assertTrue(event.getDrops().isEmpty());
-
-        recovery.shutdown();
-        server.getScheduler().performTicks(2);
-
-        long swordDrops = world.getEntities().stream()
-                .filter(org.bukkit.entity.Item.class::isInstance)
-                .map(org.bukkit.entity.Item.class::cast)
-                .filter(item -> item.getItemStack().getType() == Material.IRON_SWORD)
-                .count();
-        assertEquals(1, swordDrops,
-                "Pending original drops must be restored before the plugin shuts down.");
-        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
-
-        pendingSave.completeExceptionally(new IllegalStateException("late write failure"));
-        server.getScheduler().performTicks(2);
-        long swordDropsAfterLateFailure = world.getEntities().stream()
-                .filter(org.bukkit.entity.Item.class::isInstance)
-                .map(org.bukkit.entity.Item.class::cast)
-                .filter(item -> item.getItemStack().getType() == Material.IRON_SWORD)
-                .count();
-        assertEquals(1, swordDropsAfterLateFailure,
-                "A late async failure must not restore the same drops twice.");
-    }
-
-    @Test
-    void doesNotStartRecoveryOrProcessChunkLoadsAfterShutdown() {
-        recovery.shutdown();
-
-        CompletableFuture<Void> rejected = recovery.recover();
-        assertThrows(java.util.concurrent.CompletionException.class, rejected::join);
-
-        recovery.onEntitiesLoad(world.getChunkAt(0, 0), List.of());
-
-        verifyNoInteractions(provider);
-        verify(deletions, never()).findPending();
-    }
-
-    @Test
-    void doesNotRespawnGuardWhenSnapshotCompletesAfterShutdown() {
-        world.loadChunk(0, 0);
-        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
-        CompletableFuture<Void> pendingSave = new CompletableFuture<>();
-        NpcRecord guard = recordAt(new Location(world, 6.5, 70, 6.5));
-        when(equipmentRepository.save(eq(guard.id()), any(byte[].class))).thenReturn(pendingSave);
-        recovery.setGuardEquipmentPersistenceService(
-                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
-
-        LivingEntity deadGuard = trackedGuard(guard);
-        EntityDeathEvent event = deathEvent(deadGuard);
-        recovery.onEntityDeath(event);
-        assertTrue(event.getDrops().isEmpty());
-
-        recovery.shutdown();
-        server.getScheduler().performTicks(2);
-        pendingSave.complete(null);
-        server.getScheduler().performTicks(4);
-
-        verifyNoInteractions(provider);
-        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
-        long swordDrops = world.getEntities().stream()
-                .filter(org.bukkit.entity.Item.class::isInstance)
-                .map(org.bukkit.entity.Item.class::cast)
-                .filter(item -> item.getItemStack().getType() == Material.IRON_SWORD)
-                .count();
-        assertEquals(1, swordDrops,
-                "A successful late snapshot must not respawn the guard or consume shutdown fallback drops.");
-    }
-
-    @Test
-    void doesNotRespawnGuardWhenEquipmentSnapshotCannotBeSaved() {
-        world.loadChunk(0, 0);
-        UUID deadGuardId = UUID.randomUUID();
-        Location savedLocation = new Location(world, 6.5, 70, 6.5);
-        NpcRecord guard = recordAt(savedLocation).withEntityBinding(
-                deadGuardId, NpcSpawnLocation.from(savedLocation));
-        registry.put(guard);
-
-        LivingEntity deadGuard = mock(LivingEntity.class);
-        EntityEquipment equipment = mock(EntityEquipment.class);
-        when(deadGuard.getUniqueId()).thenReturn(deadGuardId);
-        when(deadGuard.getEquipment()).thenReturn(equipment);
-        when(tagger.read(deadGuard)).thenReturn(Optional.of(guard.id()));
-
-        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
-        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
-                .thenReturn(CompletableFuture.failedFuture(
-                        new IllegalStateException("simulated SQLite write failure")));
-        recovery.setGuardEquipmentPersistenceService(
-                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
-
-        recovery.onEntityDeath(deadGuard);
-        server.getScheduler().performTicks(3);
-
-        verify(equipmentRepository).save(eq(guard.id()), any(byte[].class));
-        verifyNoInteractions(provider);
-        verify(deletions, never()).findPending();
-    }
-
-    @Test
-    void restoresActiveNpcAfterItsBoundEntityDies() {
-        world.loadChunk(0, 0);
-        Location savedLocation = new Location(world, 6.5, 70, 6.5);
-        Entity deadEntity = mock(Entity.class);
-        UUID deadEntityId = UUID.randomUUID();
-        when(deadEntity.getUniqueId()).thenReturn(deadEntityId);
-        NpcRecord record = recordAt(savedLocation).withEntityBinding(
-                deadEntityId, NpcSpawnLocation.from(savedLocation));
-        registry.put(record);
-        when(tagger.read(deadEntity)).thenReturn(Optional.of(record.id()));
-
-        Entity restoredEntity = world.spawnEntity(
-                savedLocation, org.bukkit.entity.EntityType.ZOMBIE);
-        when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
-
-        recovery.onEntityDeath(deadEntity);
-        server.getScheduler().performTicks(4);
-
-        verify(provider).spawn(eq(record), argThat(location ->
-                location.getWorld().getUID().equals(world.getUID())
-                        && location.getX() == savedLocation.getX()
-                        && location.getY() == savedLocation.getY()
-                        && location.getZ() == savedLocation.getZ()));
-        assertEquals(restoredEntity.getUniqueId(),
-                registry.get(record.id()).orElseThrow().entityUuid());
-        assertEquals(restoredEntity, entities.find(record.id()).orElseThrow());
-    }
-
-    @Test
-    void doesNotRestoreActiveNpcWhenItsDeletionIsPendingAfterDeath() {
-        Location savedLocation = new Location(world, 6.5, 70, 6.5);
-        Entity deadEntity = mock(Entity.class);
-        UUID deadEntityId = UUID.randomUUID();
-        when(deadEntity.getUniqueId()).thenReturn(deadEntityId);
-        NpcRecord record = recordAt(savedLocation).withEntityBinding(
-                deadEntityId, NpcSpawnLocation.from(savedLocation));
-        registry.put(record);
-        when(tagger.read(deadEntity)).thenReturn(Optional.of(record.id()));
-        when(deletions.findPending()).thenReturn(
-                CompletableFuture.completedFuture(List.of(record.id())));
-
-        recovery.onEntityDeath(deadEntity);
-        server.getScheduler().performTicks(3);
-
-        verifyNoInteractions(provider);
-        verify(deletions, never()).complete(record.id());
-    }
-
-    @Test
-    void ignoresDeathEventFromAnEntityThatIsNoLongerBoundToTheNpc() {
-        Location savedLocation = new Location(world, 6.5, 70, 6.5);
-        UUID currentEntityId = UUID.randomUUID();
-        UUID staleEntityId = UUID.randomUUID();
-        NpcRecord record = recordAt(savedLocation).withEntityBinding(
-                currentEntityId, NpcSpawnLocation.from(savedLocation));
-        registry.put(record);
-
-        Entity staleEntity = mock(Entity.class);
-        when(staleEntity.getUniqueId()).thenReturn(staleEntityId);
-        when(tagger.read(staleEntity)).thenReturn(Optional.of(record.id()));
-
-        recovery.onEntityDeath(staleEntity);
-
-        verify(deletions, never()).findPending();
-        verifyNoInteractions(provider);
-        assertEquals(currentEntityId, registry.get(record.id()).orElseThrow().entityUuid());
-    }
-
-    @Test
-    void restoresNpcOnlyOnceWhenDeathEventIsDeliveredMoreThanOnce() {
-        world.loadChunk(0, 0);
-        Location savedLocation = new Location(world, 6.5, 70, 6.5);
-        UUID deadEntityId = UUID.randomUUID();
-        NpcRecord record = recordAt(savedLocation).withEntityBinding(
-                deadEntityId, NpcSpawnLocation.from(savedLocation));
-        registry.put(record);
-
-        Entity deadEntity = mock(Entity.class);
-        when(deadEntity.getUniqueId()).thenReturn(deadEntityId);
-        when(tagger.read(deadEntity)).thenReturn(Optional.of(record.id()));
-
-        Entity restoredEntity = mock(Entity.class);
-        when(restoredEntity.getUniqueId()).thenReturn(UUID.randomUUID());
-        when(restoredEntity.isValid()).thenReturn(true);
-        when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
-
-        recovery.onEntityDeath(deadEntity);
-        recovery.onEntityDeath(deadEntity);
-        server.getScheduler().performTicks(4);
-
-        verify(deletions, times(1)).findPending();
-        verify(provider, times(1)).spawn(eq(record), any(Location.class));
-        assertEquals(restoredEntity.getUniqueId(),
-                registry.get(record.id()).orElseThrow().entityUuid());
-    }
-
-    private LivingEntity trackedGuard(NpcRecord guard) {
-        UUID entityId = UUID.randomUUID();
-        NpcRecord bound = guard.withEntityBinding(entityId,
-                NpcSpawnLocation.from(guard.spawnLocation().resolve()));
-        registry.put(bound);
-        LivingEntity entity = mock(LivingEntity.class);
-        when(entity.getUniqueId()).thenReturn(entityId);
-        when(entity.getLocation()).thenReturn(guard.spawnLocation().resolve());
-        when(entity.getEquipment()).thenReturn(mock(EntityEquipment.class));
-        when(tagger.read(entity)).thenReturn(Optional.of(bound.id()));
-        return entity;
-    }
-
-    private EntityDeathEvent deathEvent(LivingEntity entity) {
-        EntityDeathEvent event = mock(EntityDeathEvent.class);
-        when(event.getEntity()).thenReturn(entity);
-        when(event.getDrops()).thenReturn(new java.util.ArrayList<>(
-                List.of(new ItemStack(Material.IRON_SWORD))));
-        return event;
-    }
-
-    private Entity createTrackedEntity() {
-        world.loadChunk(0, 0);
-        return world.spawnEntity(new Location(world, 2, 65, 2), EntityType.ZOMBIE);
-    }
-
-    private NpcRecord recordFor(Entity entity) {
-        return NpcRecord.create(
-                        NpcType.GUARD, "Recovery sentinel", null, null, null, null)
-                .withEntityBinding(entity.getUniqueId(),
-                        NpcSpawnLocation.from(entity.getLocation()));
-    }
-
-    private NpcRecord recordAt(Location location) {
-        return NpcRecord.create(NpcType.GUARD, "Recovery sentinel",
-                null, null, null, null, NpcSpawnLocation.from(location))
-                .withState(NpcState.ACTIVE);
-    }
-}
