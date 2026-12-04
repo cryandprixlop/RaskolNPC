@@ -260,6 +260,36 @@ public final class NpcEntityManager {
         });
     }
 
+    /**
+     * Reports cancelled custom creature spawns that match an entity type used by
+     * RaskolNPC. A cancelled spawn cannot be tagged by the provider because
+     * World#spawnEntity may return no live entity.
+     */
+    public void reportCancelledNpcCompatibleSpawn(
+            org.bukkit.event.entity.CreatureSpawnEvent event) {
+        if (event == null || !event.isCancelled()
+                || event.getSpawnReason()
+                    != org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM) {
+            return;
+        }
+        org.bukkit.entity.EntityType type = event.getEntityType();
+        if (type != org.bukkit.entity.EntityType.VILLAGER
+                && type != org.bukkit.entity.EntityType.IRON_GOLEM
+                && type != org.bukkit.entity.EntityType.WOLF) {
+            return;
+        }
+        Location location = event.getLocation();
+        plugin.getLogger().warning("Cancelled custom creature spawn compatible with RaskolNPC: "
+                + "type=" + type
+                + ", reason=" + event.getSpawnReason()
+                + ", world=" + (location.getWorld() == null
+                        ? "unknown" : location.getWorld().getName())
+                + ", position=" + location.getBlockX() + ","
+                + location.getBlockY() + "," + location.getBlockZ()
+                + ". A plugin or server spawn rule cancelled the event; "
+                + "the cancelling plugin is not identified by Bukkit.");
+    }
+
     public void trackLoaded(Entity entity) {
         requireMainThread();
         tagger.read(entity).ifPresent(id -> registry.get(id).ifPresent(record -> {
