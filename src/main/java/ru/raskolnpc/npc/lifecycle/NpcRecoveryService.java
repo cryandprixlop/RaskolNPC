@@ -31,6 +31,7 @@ public final class NpcRecoveryService {
     private final NpcRegistry registry;
     private final NpcEntityManager entities;
     private final NpcDeletionRepository deletions;
+    private final ChunkTicketAccess chunkTicketAccess;
     private final Set<NpcId> deathRecoveries = ConcurrentHashMap.newKeySet();
     // Plugin chunk tickets keep the death location available until a failed
     // equipment snapshot can safely restore the vanilla drops.
@@ -41,10 +42,34 @@ public final class NpcRecoveryService {
     public NpcRecoveryService(Plugin plugin, NpcRegistry registry,
                               NpcEntityManager entities,
                               NpcDeletionRepository deletions) {
+        this(plugin, registry, entities, deletions, new PaperChunkTicketAccess());
+    }
+
+    NpcRecoveryService(Plugin plugin, NpcRegistry registry,
+                       NpcEntityManager entities, NpcDeletionRepository deletions,
+                       ChunkTicketAccess chunkTicketAccess) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.registry = Objects.requireNonNull(registry, "registry");
         this.entities = Objects.requireNonNull(entities, "entities");
         this.deletions = Objects.requireNonNull(deletions, "deletions");
+        this.chunkTicketAccess = Objects.requireNonNull(chunkTicketAccess, "chunkTicketAccess");
+    }
+
+    interface ChunkTicketAccess {
+        boolean add(Chunk chunk, Plugin plugin);
+        void remove(Chunk chunk, Plugin plugin);
+    }
+
+    private static final class PaperChunkTicketAccess implements ChunkTicketAccess {
+        @Override
+        public boolean add(Chunk chunk, Plugin plugin) {
+            return chunk.addPluginChunkTicket(plugin);
+        }
+
+        @Override
+        public void remove(Chunk chunk, Plugin plugin) {
+            chunk.removePluginChunkTicket(plugin);
+        }
     }
 
     public void setGuardEquipmentPersistenceService(GuardEquipmentPersistenceService service) {
@@ -204,7 +229,7 @@ public final class NpcRecoveryService {
             return new DeathDropTicket(existing);
         }
         try {
-            boolean added = chunk.addPluginChunkTicket(plugin);
+            boolean added = chunkTicketAccess.add(chunk, plugin);
             DeathDropTicketState state = new DeathDropTicketState(key, chunk, added);
             deathDropTickets.put(key, state);
             return new DeathDropTicket(state);
@@ -231,7 +256,7 @@ public final class NpcRecoveryService {
         deathDropTickets.remove(ticket.key);
         if (ticket.ownsTicket && plugin.isEnabled()) {
             try {
-                ticket.chunk.removePluginChunkTicket(plugin);
+                chunkTicketAccess.remove(ticket.chunk, plugin);
             } catch (RuntimeException error) {
                 plugin.getLogger().log(Level.WARNING,
                         "Could not remove temporary guard death chunk ticket.", error);
