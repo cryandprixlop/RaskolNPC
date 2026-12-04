@@ -102,15 +102,25 @@ public final class NpcRecoveryService {
         Entity deadEntity = event.getEntity();
         NpcId id = entities.getNpcId(deadEntity).orElse(null);
         NpcRecord record = id == null ? null : registry.get(id).orElse(null);
-        if (record != null && record.type() == NpcType.GUARD
+        boolean recoverableGuard = record != null && record.type() == NpcType.GUARD
                 && record.state() == NpcState.ACTIVE
-                && deadEntity.getUniqueId().equals(record.entityUuid())) {
+                && deadEntity.getUniqueId().equals(record.entityUuid());
+        if (recoverableGuard) {
+            List<org.bukkit.inventory.ItemStack> fallbackDrops = event.getDrops().stream()
+                    .map(org.bukkit.inventory.ItemStack::clone).toList();
+            Location deathLocation = deadEntity.getLocation().clone();
             event.getDrops().clear();
+            onEntityDeath(deadEntity, () -> restoreDeathDrops(deathLocation, fallbackDrops));
+            return;
         }
         onEntityDeath(deadEntity);
     }
 
     public void onEntityDeath(Entity deadEntity) {
+        onEntityDeath(deadEntity, () -> { });
+    }
+
+    private void onEntityDeath(Entity deadEntity, Runnable onSnapshotFailure) {
         if (!Bukkit.isPrimaryThread() || !plugin.isEnabled()) return;
         var taggedId = entities.getNpcId(deadEntity);
         if (taggedId.isEmpty()) return;
@@ -126,12 +136,38 @@ public final class NpcRecoveryService {
         snapshot.whenComplete((ignored, saveError) -> {
             if (saveError != null) {
                 deathRecoveries.remove(id);
-                if (plugin.isEnabled()) plugin.getLogger().log(Level.SEVERE,
-                        "Could not save guard equipment before entity recovery: " + id, saveError);
+                if (plugin.isEnabled()) {
+                    plugin.getLogger().log(Level.SEVERE,
+                            "Could not save guard equipment before entity recovery: " + id, saveError);
+                    try {
+                        runOnMainThread(() -> {
+                            onSnapshotFailure.run();
+                            return CompletableFuture.completedFuture(null);
+                        });
+                    } catch (RuntimeException restoreError) {
+                        plugin.getLogger().log(Level.SEVERE,
+                                "Could not restore death drops after equipment snapshot failure: " + id,
+                                restoreError);
+                    }
+                }
                 return;
             }
             continueDeathRecovery(deadEntity, id);
         });
+    }
+
+    private void restoreDeathDrops(Location location, List<org.bukkit.inventory.ItemStack> drops) {
+        if (location == null || location.getWorld() == null) return;
+        var world = location.getWorld();
+        if (!world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
+            plugin.getLogger().warning("Could not restore guard death drops because the death chunk is unloaded.");
+            return;
+        }
+        for (org.bukkit.inventory.ItemStack drop : drops) {
+            if (drop != null && !drop.getType().isAir() && drop.getAmount() > 0) {
+                world.dropItemNaturally(location, drop);
+            }
+        }
     }
 
     private void continueDeathRecovery(Entity deadEntity, NpcId id) {
