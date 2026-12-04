@@ -187,8 +187,13 @@ public final class NpcRecoveryService {
                 || !deadEntity.getUniqueId().equals(record.entityUuid())
                 || !deathRecoveries.add(id)) return false;
 
-        CompletableFuture<Void> snapshot = guardEquipment == null
-                ? CompletableFuture.completedFuture(null) : guardEquipment.save(deadEntity);
+        CompletableFuture<Void> snapshot;
+        try {
+            snapshot = guardEquipment == null
+                    ? CompletableFuture.completedFuture(null) : guardEquipment.save(deadEntity);
+        } catch (RuntimeException saveError) {
+            snapshot = CompletableFuture.failedFuture(saveError);
+        }
         snapshot.whenComplete((ignored, saveError) -> {
             if (saveError != null) {
                 deathRecoveries.remove(id);
