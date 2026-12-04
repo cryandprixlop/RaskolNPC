@@ -532,6 +532,15 @@ public final class RaskolNPC extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (npcRecoveryService != null && org.bukkit.Bukkit.isPrimaryThread()) {
+            try {
+                npcRecoveryService.shutdown();
+            } catch (RuntimeException recoveryShutdownError) {
+                getLogger().log(Level.SEVERE,
+                        "Could not restore pending guard death drops during shutdown.",
+                        recoveryShutdownError);
+            }
+        }
         if (residentBehaviorService != null) residentBehaviorService.stop();
         if (guardOrderController != null) guardOrderController.stop();
         if (guardCombatController != null) guardCombatController.stop();
