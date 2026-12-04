@@ -339,4 +339,47 @@ class SqliteResidentProfileRepositoryTest {
         assertThrows(java.util.concurrent.CompletionException.class,
                 () -> repository.save(profile).join());
     }
+
+    @Test
+    void dailyNeedsAdvanceOnlyOncePerWorldDayAcrossDatabaseRestart() {
+        NpcRecord npc = NpcRecord.create(NpcType.RESIDENT, "Needs Mira", null,
+                "town-1", "nation-1", "{}");
+        npcRepository.insert(npc).join();
+        ResidentProfile initial = new ResidentProfile(npc.id(), 30,
+                ResidentProfession.FARMER, java.util.Set.of(), 70, 70, 70, 70, 70, 70,
+                java.util.Map.of());
+        repository.save(initial).join();
+        java.util.UUID worldId = UUID.randomUUID();
+        ResidentProfile firstDay = new ru.raskolnpc.npc.resident.ResidentNeedsController()
+                .advance(initial, ru.raskolnpc.npc.resident.model.ResidentSchedule.Activity.REST);
+
+        assertTrue(repository.saveNeedsIfNewDay(firstDay, worldId, 12L).join());
+        assertFalse(repository.saveNeedsIfNewDay(
+                new ru.raskolnpc.npc.resident.ResidentNeedsController().advance(
+                        firstDay, ru.raskolnpc.npc.resident.model.ResidentSchedule.Activity.REST),
+                worldId, 12L).join());
+        assertEquals(firstDay, repository.findByNpcId(npc.id()).join().orElseThrow());
+
+        database.close();
+        var plugin = mock(JavaPlugin.class);
+        org.mockito.Mockito.when(plugin.getDataFolder()).thenReturn(temporaryDirectory.toFile());
+        org.mockito.Mockito.when(plugin.getLogger()).thenReturn(
+                Logger.getLogger("RaskolNPC-resident-needs-restart-test"));
+        database = new DatabaseManager(plugin, "resident-tests.sqlite", 1);
+        database.initialize().join();
+        npcRepository = new SqliteNpcRepository(database);
+        repository = new SqliteResidentProfileRepository(database);
+
+        assertFalse(repository.saveNeedsIfNewDay(
+                new ru.raskolnpc.npc.resident.ResidentNeedsController().advance(
+                        firstDay, ru.raskolnpc.npc.resident.model.ResidentSchedule.Activity.REST),
+                worldId, 12L).join(),
+                "A restart on the same in-game day must not apply daily needs again.");
+
+        ResidentProfile nextDay = new ru.raskolnpc.npc.resident.ResidentNeedsController()
+                .advance(firstDay, ru.raskolnpc.npc.resident.model.ResidentSchedule.Activity.REST);
+        assertTrue(repository.saveNeedsIfNewDay(nextDay, worldId, 13L).join());
+        assertEquals(nextDay, repository.findByNpcId(npc.id()).join().orElseThrow());
+    }
+
 }
