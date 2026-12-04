@@ -48,6 +48,7 @@ class NpcRecoveryServiceTest {
     private NpcEntityTagger tagger;
     private NpcRepository repository;
     private NpcDeletionRepository deletions;
+    private NpcRecoveryService.ChunkTicketAccess chunkTicketAccess;
     private NpcRecoveryService recovery;
 
     @BeforeEach
@@ -67,18 +68,9 @@ class NpcRecoveryServiceTest {
         when(deletions.complete(any(NpcId.class)))
                 .thenReturn(CompletableFuture.completedFuture(true));
         entities = new NpcEntityManager(plugin, provider, tagger, repository, registry);
-        recovery = new NpcRecoveryService(plugin, registry, entities, deletions,
-                new NpcRecoveryService.ChunkTicketAccess() {
-                    @Override
-                    public boolean add(org.bukkit.Chunk chunk, Plugin owner) {
-                        return true;
-                    }
-
-                    @Override
-                    public void remove(org.bukkit.Chunk chunk, Plugin owner) {
-                        // MockBukkit does not implement Paper's plugin chunk-ticket API.
-                    }
-                });
+        chunkTicketAccess = mock(NpcRecoveryService.ChunkTicketAccess.class);
+        when(chunkTicketAccess.add(any(org.bukkit.Chunk.class), eq(plugin))).thenReturn(true);
+        recovery = new NpcRecoveryService(plugin, registry, entities, deletions, chunkTicketAccess);
     }
 
     @AfterEach
@@ -383,6 +375,110 @@ class NpcRecoveryServiceTest {
     }
 
     @Test
+    void releasesDeathChunkTicketAfterSuccessfulEquipmentSnapshot() {
+        world.loadChunk(0, 0);
+        UUID deadGuardId = UUID.randomUUID();
+        Location deathLocation = new Location(world, 6.5, 70, 6.5);
+        NpcRecord guard = recordAt(deathLocation).withEntityBinding(
+                deadGuardId, NpcSpawnLocation.from(deathLocation));
+        registry.put(guard);
+
+        LivingEntity deadGuard = mock(LivingEntity.class);
+        EntityEquipment equipment = mock(EntityEquipment.class);
+        when(deadGuard.getUniqueId()).thenReturn(deadGuardId);
+        when(deadGuard.getLocation()).thenReturn(deathLocation);
+        when(deadGuard.getEquipment()).thenReturn(equipment);
+        when(tagger.read(deadGuard)).thenReturn(Optional.of(guard.id()));
+
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+
+        List<ItemStack> drops = new java.util.ArrayList<>(List.of(new ItemStack(Material.IRON_SWORD)));
+        EntityDeathEvent event = mock(EntityDeathEvent.class);
+        when(event.getEntity()).thenReturn(deadGuard);
+        when(event.getDrops()).thenReturn(drops);
+
+        recovery.onEntityDeath(event);
+        server.getScheduler().performTicks(4);
+
+        assertTrue(drops.isEmpty());
+        verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
+    void keepsSharedDeathChunkTicketUntilEverySnapshotCompletes() {
+        world.loadChunk(0, 0);
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        CompletableFuture<Void> firstSave = new CompletableFuture<>();
+        CompletableFuture<Void> secondSave = new CompletableFuture<>();
+        NpcRecord firstRecord = recordAt(new Location(world, 4.5, 70, 4.5));
+        NpcRecord secondRecord = recordAt(new Location(world, 9.5, 70, 9.5));
+        when(equipmentRepository.save(eq(firstRecord.id()), any(byte[].class))).thenReturn(firstSave);
+        when(equipmentRepository.save(eq(secondRecord.id()), any(byte[].class))).thenReturn(secondSave);
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+
+        LivingEntity firstGuard = trackedGuard(firstRecord);
+        LivingEntity secondGuard = trackedGuard(secondRecord);
+        EntityDeathEvent firstEvent = deathEvent(firstGuard);
+        EntityDeathEvent secondEvent = deathEvent(secondGuard);
+
+        recovery.onEntityDeath(firstEvent);
+        recovery.onEntityDeath(secondEvent);
+        assertTrue(firstEvent.getDrops().isEmpty());
+        assertTrue(secondEvent.getDrops().isEmpty());
+        verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
+
+        firstSave.complete(null);
+        server.getScheduler().performTicks(3);
+        verify(chunkTicketAccess, never()).remove(any(org.bukkit.Chunk.class), eq(plugin));
+
+        secondSave.complete(null);
+        server.getScheduler().performTicks(4);
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
+    void releasesDeathChunkTicketAfterSnapshotFailureAndRestoresDrops() {
+        world.loadChunk(0, 0);
+        UUID deadGuardId = UUID.randomUUID();
+        Location deathLocation = new Location(world, 6.5, 70, 6.5);
+        NpcRecord guard = recordAt(deathLocation).withEntityBinding(
+                deadGuardId, NpcSpawnLocation.from(deathLocation));
+        registry.put(guard);
+        LivingEntity deadGuard = mock(LivingEntity.class);
+        EntityEquipment equipment = mock(EntityEquipment.class);
+        when(deadGuard.getUniqueId()).thenReturn(deadGuardId);
+        when(deadGuard.getLocation()).thenReturn(deathLocation);
+        when(deadGuard.getEquipment()).thenReturn(equipment);
+        when(tagger.read(deadGuard)).thenReturn(Optional.of(guard.id()));
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("write failed")));
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+        List<ItemStack> drops = new java.util.ArrayList<>(List.of(new ItemStack(Material.IRON_SWORD)));
+        EntityDeathEvent event = mock(EntityDeathEvent.class);
+        when(event.getEntity()).thenReturn(deadGuard);
+        when(event.getDrops()).thenReturn(drops);
+
+        recovery.onEntityDeath(event);
+        server.getScheduler().performTicks(4);
+
+        assertTrue(drops.isEmpty());
+        assertTrue(world.getEntities().stream()
+                .filter(org.bukkit.entity.Item.class::isInstance)
+                .map(org.bukkit.entity.Item.class::cast)
+                .anyMatch(item -> item.getItemStack().getType() == Material.IRON_SWORD));
+        verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
     void doesNotRespawnGuardWhenEquipmentSnapshotCannotBeSaved() {
         world.loadChunk(0, 0);
         UUID deadGuardId = UUID.randomUUID();
@@ -507,6 +603,27 @@ class NpcRecoveryServiceTest {
         verify(provider, times(1)).spawn(eq(record), any(Location.class));
         assertEquals(restoredEntity.getUniqueId(),
                 registry.get(record.id()).orElseThrow().entityUuid());
+    }
+
+    private LivingEntity trackedGuard(NpcRecord guard) {
+        UUID entityId = UUID.randomUUID();
+        NpcRecord bound = guard.withEntityBinding(entityId,
+                NpcSpawnLocation.from(guard.spawnLocation().resolve()));
+        registry.put(bound);
+        LivingEntity entity = mock(LivingEntity.class);
+        when(entity.getUniqueId()).thenReturn(entityId);
+        when(entity.getLocation()).thenReturn(guard.spawnLocation().resolve());
+        when(entity.getEquipment()).thenReturn(mock(EntityEquipment.class));
+        when(tagger.read(entity)).thenReturn(Optional.of(bound.id()));
+        return entity;
+    }
+
+    private EntityDeathEvent deathEvent(LivingEntity entity) {
+        EntityDeathEvent event = mock(EntityDeathEvent.class);
+        when(event.getEntity()).thenReturn(entity);
+        when(event.getDrops()).thenReturn(new java.util.ArrayList<>(
+                List.of(new ItemStack(Material.IRON_SWORD))));
+        return event;
     }
 
     private Entity createTrackedEntity() {
