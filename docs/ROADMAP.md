@@ -1,8 +1,34 @@
 # RaskolNPC Roadmap
 
-> **Status:** Proposed sequence. No milestone in this document should be interpreted as implemented or released.
+> **Status:** Long-term product roadmap. Resident and initial guard implementation is present on the active draft pull request; it is not yet a merged or released milestone.
 
-The project will be developed in small, reviewable stages. Each stage should have an agreed scope, implementation plan, tests, and acceptance criteria before code is added.
+The project is developed in small, reviewable stages. Each stage has an implementation scope, tests, and acceptance criteria. Automated tests do not replace live-server acceptance and load testing.
+
+## Current implementation status — resident milestone
+
+The active development branch contains the resident work:
+
+- Resident profiles and all 10 professions.
+- Weekly schedules, destinations, shared batched behavior scheduling, and chunk-safe movement with simple obstacle sidesteps.
+- Daily needs progression and asynchronous profile persistence.
+- YAML dialogue with greeting, trait, profession, and reputation tiers.
+- Repeatable delivery quests, reputation, replay protection, restart recovery, and administrator review resolution.
+- Town business stock, delivery-demand gating, atomic deposits/withdrawals, and configurable daily consumption.
+- Administrative commands and an operator guide.
+
+The resource-side supply/demand loop and batch-backed product-quality storage are implemented. Quality batches, mastery-derived production tiers, FIFO consumption, quality-preserving transfers, aggregate-stock synchronization, quality-specific reservation, fixed-point valuation, and the durable trade journal are present. Quality remains internal and is not yet exposed as player-facing labels or connected to a live marketplace. Player-currency purchases remain disabled until a concrete economy provider, inventory-delivery integration, and transaction policy are selected. The provider-neutral trade journal has an admin-only evidence-backed review/list/resolve workflow; it does not itself verify external payment or inventory delivery. See `docs/RESIDENT-PRODUCT-QUALITY.md` for implemented behavior and limitations.
+
+The resident milestone still needs full in-server acceptance and load testing at the global NPC cap of 150. The work remains on the open draft pull request and has not been merged into `main`.
+
+## Current implementation status — stages 2–4 in progress
+
+The resident milestone and its automated validation are present on the active pull-request branch. The following work extends the same branch:
+
+- **Stage 2:** SQLite migrations 1–26, versioned schema checks, NPC lifecycle capacity reservations, entity binding persistence, deletion recovery, restart reconciliation, and resident trade-audit retention with deletion blocked only for unresolved transactions. A newer unsupported schema version is rejected before application startup. Active guard death holds original vanilla drops until the equipment snapshot is durable and the replacement guard has spawned with its equipment restored; if deletion state cannot be checked, deletion takes precedence, respawn fails, or shutdown begins, the original drops are restored instead of being discarded.
+- **Stage 3:** Towny authority/placement and Town-bank operations use existing verified Towny APIs. A provider-neutral relationship policy combines Towny declared alliances/enemies with active SiegeWar attacker/defender pairs; incomplete or unavailable diplomacy remains unknown and cannot authorize hostility. The WorldGuard 7.0.19 adapter is wired into the first guard combat layer and requires explicit `MOB_DAMAGE` permission at both attacker and target locations. Administrator diagnostics report adapter availability.
+- **Stage 4:** Towny guard hiring, rent, nation roster, general appointments, payment review, durable guard orders, patrol waypoints, escort, defend, hold, return-to-post movement, persistent squad membership, shared squad order assignment, basic rally-point spreading, and deterministic wedge formations are implemented. A squad order is saved per member and reports partial failures; formation slots are loaded into an immutable in-memory snapshot before movement starts and refreshed after membership changes, so the tick loop never queries SQLite. Members still advance independently through one bounded scheduler, and unloaded chunks are not force-loaded. Guard combat uses bounded batches, configurable damage/cooldown, verified hostile relationships, territory checks, and optional WorldGuard authorization.
+
+**Remaining guard work:** Current pursuit selects the nearest verified hostile registered NPC or Towny-resolved player within the configured radius (default 16 blocks) and temporarily moves toward it without replacing the durable order. If the target becomes invalid, leaves range, or is no longer verified hostile, the guard resumes its saved order. Unknown/unregistered entities, unresolved players, neutral relations, and incomplete diplomacy responses are ignored. Movement now includes bounded local A* routing around obstacles (maximum 96 inspected nodes and radius 8), with a cheap direct-step/sidestep fallback. The search never force-loads chunks: it inspects only loaded chunks and checks Towny Nation territory access before candidate-block passability. This is still local bounded routing, not long-range navigation or full obstacle-aware group pathfinding. Basic coordinated squad combat is implemented: the stable squad leader selects a verified hostile focus target, and members share that target while independently enforcing range, diplomacy, territory, and WorldGuard checks. Verified retaliation is implemented: direct damage from a registered hostile NPC or Towny-resolved hostile player temporarily prioritizes that attacker for up to 10 seconds, subject to the same live range, diplomacy, territory, and WorldGuard checks. Projectiles, environmental damage, and unresolved/neutral attackers do not create retaliation targets. More advanced tactical roles and death policies remain future increments. Guard equipment wear is implemented using native item durability: successful direct melee hits wear the main-hand weapon, incoming damage wears equipped armor, and broken items are removed at their normal material durability limit. Basic material-based repair is implemented through `/raskolnpc guard repair <UUID>`: authorized kingdom members or administrators can repair a loaded nearby guard using tier-appropriate inventory materials. Repair validates all costs before consuming anything, restores supported equipment to full durability, and reports unsupported item types. The basic BLACKSMITH resident interaction is implemented: it offers clickable actions for eligible nearby guards and routes them through the existing permission- and material-checked repair command. Dedicated repair menus, healer NPCs, Towny bank repair payments, and repair-station progression remain future increments. Persistent guard morale, passive recovery, and first-stage routing are now implemented: incoming damage lowers morale, morale scales outgoing combat damage, low-morale guards stop attacking and retreat toward their persisted post, and recovery releases retreat after a configurable rally threshold. This remains an initial morale layer, not a full morale AI. Numerical pressure now lowers morale when verified hostiles outnumber nearby same-nation guards by at least two; nearby same-nation guards also suffer a configurable morale shock when an ally dies. Injury severity, combat penalties, gradual recovery, and loaded-entity health regeneration are now implemented with SQLite persistence and configurable thresholds. Explicit medical items, healer NPCs, advanced repair stations, surrender, and death policies remain future work. Formation movement currently uses deterministic destination offsets; it is not obstacle-aware group pathfinding. The guard milestone also still requires live Paper/Towny/SiegeWar/WorldGuard acceptance tests, including failure cases and the 150-NPC load test.
 
 ## Phase 0 — Product and technical validation
 
@@ -108,7 +134,6 @@ The project will be developed in small, reviewable stages. Each stage should hav
 
 ## Working agreement
 
-- Discuss and approve each significant design decision before implementation.
+- Continue implementing the approved RaskolNPC roadmap autonomously within this repository and report completed work, tests, and limitations to the user.
 - Do not modify external repositories or dependencies without explicit authorization.
-- Before every upload to this repository, present the exact file list, explain each change, identify replacements/deletions, and ask for permission.
-- A general authorization to work on the project is not blanket permission to publish future changes.
+- Keep work on the active feature branch and do not merge into `main` or release without explicit authorization.

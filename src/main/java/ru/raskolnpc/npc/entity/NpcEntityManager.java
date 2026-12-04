@@ -25,6 +25,8 @@ public final class NpcEntityManager {
     private final Map<NpcId, UUID> liveEntities = new ConcurrentHashMap<>();
     private final Map<NpcId, PendingEntityBinding> pendingEntityBindings =
             new ConcurrentHashMap<>();
+    private final Map<NpcId, CompletableFuture<Boolean>> pendingEntityBindingWrites =
+            new ConcurrentHashMap<>();
     private final Map<NpcId, CompletableFuture<Void>> locationWriteTails =
             new ConcurrentHashMap<>();
 
@@ -67,7 +69,9 @@ public final class NpcEntityManager {
         }
 
         CompletableFuture<NpcRecord> result = new CompletableFuture<>();
-        repository.update(boundRecord).whenComplete((updated, error) -> {
+        CompletableFuture<Boolean> bindingWrite = repository.update(boundRecord);
+        pendingEntityBindingWrites.put(record.id(), bindingWrite);
+        bindingWrite.whenComplete((updated, error) -> {
             if (!plugin.isEnabled()) {
                 result.completeExceptionally(new IllegalStateException(
                         "Plugin was disabled before NPC entity binding completed."));
@@ -87,14 +91,33 @@ public final class NpcEntityManager {
                                         + record.id() + ": " + detail));
                         return;
                     }
+                    if (!isSpawnedEntityAvailable(entity)) {
+                        failMissingSpawn(record.id(), entity,
+                                "The entity disappeared before its binding was finalized.", result);
+                        return;
+                    }
                     completePendingBinding(record.id(), entity.getUniqueId(), boundRecord)
                             .whenComplete((completed, persistError) -> {
                                 if (persistError != null) {
                                     result.completeExceptionally(new NpcEntityException(
                                             "Could not persist the latest location for NPC "
                                                     + record.id() + ": " + persistError.getMessage()));
-                                } else {
-                                    result.complete(completed);
+                                    return;
+                                }
+                                try {
+                                    Bukkit.getScheduler().runTask(plugin, () -> {
+                                        if (!isSpawnedEntityAvailable(entity)) {
+                                            failMissingSpawn(record.id(), entity,
+                                                    "The entity disappeared while its location was persisted.",
+                                                    result);
+                                        } else {
+                                            result.complete(completed);
+                                        }
+                                    });
+                                } catch (RuntimeException schedulingError) {
+                                    result.completeExceptionally(new NpcEntityException(
+                                            "Could not verify spawned entity for NPC " + record.id()
+                                                    + ": " + schedulingError.getMessage()));
                                 }
                             });
                 });
@@ -123,7 +146,9 @@ public final class NpcEntityManager {
         liveEntities.put(record.id(), entity.getUniqueId());
         pendingEntityBindings.put(record.id(), new PendingEntityBinding(
                 entity.getUniqueId(), boundRecord.spawnLocation()));
-        repository.update(boundRecord).whenComplete((updated, error) -> {
+        CompletableFuture<Boolean> bindingWrite = repository.update(boundRecord);
+        pendingEntityBindingWrites.put(record.id(), bindingWrite);
+        bindingWrite.whenComplete((updated, error) -> {
             if (!plugin.isEnabled()) return;
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> {
@@ -208,6 +233,102 @@ public final class NpcEntityManager {
         return tagger.read(entity);
     }
 
+    /**
+     * Records why a tagged NPC entity left the server. Paper fires this
+     * monitoring event for plugin removals, despawns, deaths and unloads;
+     * keeping it diagnostic-only avoids interfering with other plugins.
+     */
+    public void reportEntityRemoval(Entity entity,
+                                    org.bukkit.event.entity.EntityRemoveEvent.Cause cause) {
+        if (entity == null || cause == null) return;
+        tagger.read(entity).ifPresent(id -> {
+            Location location = entity.getLocation();
+            String details = "Tagged NPC entity removed: npc=" + id
+                    + ", entity=" + entity.getUniqueId()
+                    + ", cause=" + cause.name()
+                    + ", type=" + entity.getType()
+                    + ", world=" + (location.getWorld() == null
+                            ? "unknown" : location.getWorld().getName())
+                    + ", position=" + location.getBlockX() + ","
+                    + location.getBlockY() + "," + location.getBlockZ();
+            // Chunk unload is a normal lifecycle event; manual plugin removal
+            // and all other removal causes deserve operator attention.
+            java.util.logging.Level level = cause
+                    == org.bukkit.event.entity.EntityRemoveEvent.Cause.UNLOAD
+                    ? java.util.logging.Level.INFO : java.util.logging.Level.WARNING;
+            plugin.getLogger().log(level, details);
+        });
+    }
+
+    /**
+     * Reports cancelled custom creature spawns that match an entity type used by
+     * RaskolNPC. A cancelled spawn cannot be tagged by the provider because
+     * World#spawnEntity may return no live entity.
+     */
+    /**
+     * Records cancellation state at a specific event priority to narrow down
+     * which group of handlers first cancels an NPC-compatible custom spawn.
+     */
+    public void reportSpawnCancellationCheckpoint(
+            org.bukkit.event.entity.CreatureSpawnEvent event,
+            org.bukkit.event.EventPriority priority) {
+        if (event == null
+                || event.getSpawnReason()
+                    != org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM) {
+            return;
+        }
+        org.bukkit.entity.EntityType type = event.getEntityType();
+        if (type != org.bukkit.entity.EntityType.VILLAGER
+                && type != org.bukkit.entity.EntityType.IRON_GOLEM
+                && type != org.bukkit.entity.EntityType.WOLF) {
+            return;
+        }
+        if (!event.isCancelled()) return;
+        Location location = event.getLocation();
+        plugin.getLogger().warning("NPC-compatible spawn is cancelled by priority checkpoint: "
+                + "priority=" + priority.name()
+                + ", type=" + type
+                + ", world=" + (location.getWorld() == null
+                        ? "unknown" : location.getWorld().getName())
+                + ", position=" + location.getBlockX() + ","
+                + location.getBlockY() + "," + location.getBlockZ()
+                + ". This identifies the priority stage, not the plugin.");
+    }
+
+    public void reportCancelledNpcCompatibleSpawn(
+            org.bukkit.event.entity.CreatureSpawnEvent event) {
+        if (event == null || !event.isCancelled()
+                || event.getSpawnReason()
+                    != org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM) {
+            return;
+        }
+        org.bukkit.entity.EntityType type = event.getEntityType();
+        if (type != org.bukkit.entity.EntityType.VILLAGER
+                && type != org.bukkit.entity.EntityType.IRON_GOLEM
+                && type != org.bukkit.entity.EntityType.WOLF) {
+            return;
+        }
+        Location location = event.getLocation();
+        String registeredHandlers = java.util.Arrays.stream(
+                        org.bukkit.event.entity.CreatureSpawnEvent.getHandlerList()
+                                .getRegisteredListeners())
+                .map(listener -> listener.getPlugin().getName()
+                        + "@" + listener.getPriority().name())
+                .distinct()
+                .sorted()
+                .collect(java.util.stream.Collectors.joining(","));
+        plugin.getLogger().warning("Cancelled custom creature spawn compatible with RaskolNPC: "
+                + "type=" + type
+                + ", reason=" + event.getSpawnReason()
+                + ", world=" + (location.getWorld() == null
+                        ? "unknown" : location.getWorld().getName())
+                + ", position=" + location.getBlockX() + ","
+                + location.getBlockY() + "," + location.getBlockZ()
+                + ". Bukkit does not expose the cancelling plugin. "
+                + "Registered CreatureSpawnEvent handlers (possible suspects, not proof): "
+                + registeredHandlers);
+    }
+
     public void trackLoaded(Entity entity) {
         requireMainThread();
         tagger.read(entity).ifPresent(id -> registry.get(id).ifPresent(record -> {
@@ -222,7 +343,9 @@ public final class NpcEntityManager {
             NpcSpawnLocation initialLocation = NpcSpawnLocation.from(entity.getLocation());
             NpcRecord repaired = record.withEntityBinding(actual, initialLocation);
             pendingEntityBindings.put(id, new PendingEntityBinding(actual, initialLocation));
-            repository.update(repaired).whenComplete((updated, error) -> {
+            CompletableFuture<Boolean> bindingWrite = repository.update(repaired);
+            pendingEntityBindingWrites.put(id, bindingWrite);
+            bindingWrite.whenComplete((updated, error) -> {
                 if (!plugin.isEnabled()) return;
                 try {
                     Bukkit.getScheduler().runTask(plugin, () -> {
@@ -312,6 +435,7 @@ public final class NpcEntityManager {
 
     private CompletableFuture<NpcRecord> completePendingBinding(
             NpcId id, UUID entityUuid, NpcRecord boundRecord) {
+        pendingEntityBindingWrites.remove(id);
         PendingEntityBinding pending = pendingEntityBindings.remove(id);
         NpcSpawnLocation latestLocation = pending != null
                 && pending.entityUuid().equals(entityUuid)
@@ -348,14 +472,91 @@ public final class NpcEntityManager {
         return write;
     }
 
+    private boolean isSpawnedEntityAvailable(Entity entity) {
+        // Bukkit's validity flag is authoritative for a live entity. Avoid object-identity
+        // comparisons against World#getEntity: server implementations and test doubles may
+        // return different wrappers for the same UUID.
+        return entity != null && entity.isValid();
+    }
+
+    private void failMissingSpawn(NpcId id, Entity entity, String reason,
+                                  CompletableFuture<NpcRecord> result) {
+        UUID entityUuid = entity.getUniqueId();
+        if (entity.isValid()) entity.remove();
+        liveEntities.remove(id, entityUuid);
+        clearPendingBinding(id, entityUuid);
+        plugin.getLogger().warning("NPC spawn verification failed for " + id
+                + " (entity " + entityUuid + "): " + reason);
+        result.completeExceptionally(new NpcEntityException(
+                "NPC " + id + " was created in storage, but its world entity disappeared. "
+                        + "Check other plugins' spawn/removal rules and server logs."));
+    }
+
     private void clearPendingBinding(NpcId id, UUID entityUuid) {
-        pendingEntityBindings.computeIfPresent(id, (ignored, pending) ->
-                pending.entityUuid().equals(entityUuid) ? null : pending);
+        pendingEntityBindings.computeIfPresent(id, (ignored, pending) -> {
+            if (!pending.entityUuid().equals(entityUuid)) return pending;
+            pendingEntityBindingWrites.remove(id);
+            return null;
+        });
     }
 
     public void untrack(Entity entity) {
         requireMainThread();
         tagger.read(entity).ifPresent(id -> liveEntities.remove(id, entity.getUniqueId()));
+    }
+
+    /**
+     * Persists the latest locations of currently tracked entities before plugin shutdown.
+     * Writes are serialized behind any earlier unload-location write for the same NPC.
+     * If an initial UUID binding is still pending, its completion is awaited before the
+     * final location update is submitted.
+     */
+    public CompletableFuture<Void> persistLoadedLocations() {
+        requireMainThread();
+        java.util.List<CompletableFuture<Void>> writes = new java.util.ArrayList<>();
+        for (Map.Entry<NpcId, UUID> entry : liveEntities.entrySet()) {
+            NpcId id = entry.getKey();
+            UUID entityUuid = entry.getValue();
+            Entity entity = findLoadedEntity(entityUuid).orElse(null);
+            if (entity == null || !entity.isValid()) continue;
+
+            NpcRecord record = registry.get(id).orElse(null);
+            if (record == null) continue;
+
+            NpcSpawnLocation location = NpcSpawnLocation.from(entity.getLocation());
+            PendingEntityBinding pending = pendingEntityBindings.get(id);
+            if (pending == null && !entityUuid.equals(record.entityUuid())) continue;
+            if (pending != null && pending.entityUuid().equals(entityUuid)) {
+                pendingEntityBindings.remove(id, pending);
+                CompletableFuture<Boolean> bindingWrite = pendingEntityBindingWrites.get(id);
+                if (bindingWrite == null) {
+                    writes.add(CompletableFuture.failedFuture(new NpcEntityException(
+                            "Initial entity binding is unavailable during shutdown for NPC " + id)));
+                    continue;
+                }
+                writes.add(bindingWrite.thenCompose(bound -> {
+                    if (!Boolean.TRUE.equals(bound)) {
+                        return CompletableFuture.failedFuture(new NpcEntityException(
+                                "Initial entity binding failed during shutdown for NPC " + id));
+                    }
+                    return persistLocationInOrder(id, entityUuid, location);
+                }).thenAccept(updated -> {
+                    if (!Boolean.TRUE.equals(updated)) {
+                        throw new java.util.concurrent.CompletionException(
+                                new NpcEntityException("Could not persist shutdown location for NPC " + id));
+                    }
+                }));
+                continue;
+            }
+
+            writes.add(persistLocationInOrder(id, entityUuid, location).thenAccept(updated -> {
+                if (!Boolean.TRUE.equals(updated)) {
+                    throw new java.util.concurrent.CompletionException(
+                            new NpcEntityException("Could not persist shutdown location for NPC " + id));
+                }
+            }));
+        }
+        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new));
     }
 
     public void clear() {
