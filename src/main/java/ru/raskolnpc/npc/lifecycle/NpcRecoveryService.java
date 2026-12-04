@@ -37,6 +37,7 @@ public final class NpcRecoveryService {
     // equipment snapshot can safely restore the vanilla drops.
     private final Map<ChunkKey, DeathDropTicketState> deathDropTickets = new HashMap<>();
     private final Set<PendingDeathDrops> pendingDeathDrops = ConcurrentHashMap.newKeySet();
+    private volatile boolean shuttingDown;
     private volatile boolean started;
     private GuardEquipmentPersistenceService guardEquipment;
 
@@ -173,7 +174,7 @@ public final class NpcRecoveryService {
 
     private boolean onEntityDeath(Entity deadEntity, Runnable onSnapshotFailure,
                                   Runnable onSnapshotSuccess) {
-        if (!Bukkit.isPrimaryThread() || !plugin.isEnabled()) return false;
+        if (!Bukkit.isPrimaryThread() || !plugin.isEnabled() || shuttingDown) return false;
         var taggedId = entities.getNpcId(deadEntity);
         if (taggedId.isEmpty()) return false;
         NpcId id = taggedId.get();
@@ -204,14 +205,17 @@ public final class NpcRecoveryService {
                 }
                 return;
             }
+            if (!plugin.isEnabled() || shuttingDown) return;
             runOnMainThread(() -> {
+                if (!plugin.isEnabled() || shuttingDown) return CompletableFuture.completedFuture(null);
                 onSnapshotSuccess.run();
                 return CompletableFuture.completedFuture(null);
             }).exceptionally(releaseError -> {
-                if (plugin.isEnabled()) plugin.getLogger().log(Level.WARNING,
+                if (plugin.isEnabled() && !shuttingDown) plugin.getLogger().log(Level.WARNING,
                         "Could not release guard death chunk ticket: " + id, releaseError);
                 return null;
             });
+            if (!plugin.isEnabled() || shuttingDown) return;
             continueDeathRecovery(deadEntity, id);
         });
         return true;
@@ -301,6 +305,7 @@ public final class NpcRecoveryService {
         if (!Bukkit.isPrimaryThread()) {
             throw new IllegalStateException("NPC recovery shutdown must run on the server thread.");
         }
+        shuttingDown = true;
         for (PendingDeathDrops pending : List.copyOf(pendingDeathDrops)) {
             pending.fail();
         }
@@ -363,6 +368,9 @@ public final class NpcRecoveryService {
                 return;
             }
             runOnMainThread(() -> {
+                if (!plugin.isEnabled() || shuttingDown) {
+                    return CompletableFuture.completedFuture(null);
+                }
                 NpcRecord current = registry.get(id).orElse(null);
                 if (pendingIds.contains(id) || current == null
                         || current.state() != NpcState.ACTIVE
