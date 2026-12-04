@@ -219,6 +219,13 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (!plugin.isEnabled()) return;
                     if (error != null) {
+                        Throwable cause = rootCause(error);
+                        plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                                "Resident creation failed: player=" + player.getName()
+                                        + ", name=" + name
+                                        + ", cause=" + cause.getClass().getName()
+                                        + ", message=" + rootMessage(cause),
+                                cause);
                         messages.send(sender, "general.operation-failed",
                                 "&cНе удалось создать NPC: " + rootMessage(error));
                         return;
@@ -1570,11 +1577,18 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
         return values.stream().filter(value -> value.startsWith(normalized)).toList();
     }
 
-    private String rootMessage(Throwable error) {
+    private Throwable rootCause(Throwable error) {
         Throwable current = error;
-        while (current instanceof CompletionException && current.getCause() != null) {
+        while (current.getCause() != null
+                && (current instanceof CompletionException
+                    || current instanceof java.util.concurrent.ExecutionException)) {
             current = current.getCause();
         }
+        return current;
+    }
+
+    private String rootMessage(Throwable error) {
+        Throwable current = rootCause(error);
         return current.getMessage() == null
                 ? current.getClass().getSimpleName() : current.getMessage();
     }
