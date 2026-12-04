@@ -183,6 +183,7 @@ class GuardOrderControllerTest {
 
     @Test
     void findsBoundedRouteAroundMultiBlockObstacleWhenBothSidestepsAreBlocked() {
+        world.loadChunk(-1, 0);
         GuardOrderRepository repository = mock(GuardOrderRepository.class);
         GuardOrder order = new GuardOrder(guard.id(), GuardOrder.Type.PATROL,
                 List.of(point(5.5), point(10.5)), UUID.randomUUID(), 100L);
