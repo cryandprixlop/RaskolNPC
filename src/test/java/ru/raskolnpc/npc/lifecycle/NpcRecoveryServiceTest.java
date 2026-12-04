@@ -67,7 +67,18 @@ class NpcRecoveryServiceTest {
         when(deletions.complete(any(NpcId.class)))
                 .thenReturn(CompletableFuture.completedFuture(true));
         entities = new NpcEntityManager(plugin, provider, tagger, repository, registry);
-        recovery = new NpcRecoveryService(plugin, registry, entities, deletions);
+        recovery = new NpcRecoveryService(plugin, registry, entities, deletions,
+                new NpcRecoveryService.ChunkTicketAccess() {
+                    @Override
+                    public boolean add(org.bukkit.Chunk chunk, Plugin owner) {
+                        return true;
+                    }
+
+                    @Override
+                    public void remove(org.bukkit.Chunk chunk, Plugin owner) {
+                        // MockBukkit does not implement Paper's plugin chunk-ticket API.
+                    }
+                });
     }
 
     @AfterEach
