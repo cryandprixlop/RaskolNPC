@@ -73,6 +73,7 @@ class PaperNpcEntityProviderTest {
         when(world.spawnEntity(location, EntityType.VILLAGER, false)).thenReturn(entity);
         when(entity.isValid()).thenReturn(false);
         when(entity.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+        when(plugin.getLogger()).thenReturn(mock(java.util.logging.Logger.class));
 
         assertThrows(NpcEntityException.class, () -> provider.spawn(record, location));
 
