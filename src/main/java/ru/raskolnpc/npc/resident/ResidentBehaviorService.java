@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 
 /** Cached, centrally scheduled execution of resident weekly schedules. */
@@ -56,6 +57,7 @@ public final class ResidentBehaviorService {
     private final Set<NpcId> productionInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<NpcId> needsInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicBoolean loading = new AtomicBoolean();
+    private final AtomicLong lifecycleGeneration = new AtomicLong();
     private List<NpcRecord> residents = List.of();
     private int cursor;
     private int taskId = -1;
@@ -111,8 +113,14 @@ public final class ResidentBehaviorService {
                     : CompletableFuture.completedFuture(null);
         }
 
+        long generation = lifecycleGeneration.get();
         CompletableFuture<Void> started = new CompletableFuture<>();
         loadAllData().whenComplete((loaded, error) -> {
+            if (generation != lifecycleGeneration.get()) {
+                started.completeExceptionally(new IllegalStateException(
+                        "Resident behavior startup was cancelled."));
+                return;
+            }
             if (!plugin.isEnabled()) {
                 loading.set(false);
                 started.completeExceptionally(new IllegalStateException(
@@ -121,6 +129,11 @@ public final class ResidentBehaviorService {
             }
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (generation != lifecycleGeneration.get()) {
+                        started.completeExceptionally(new IllegalStateException(
+                                "Resident behavior startup was cancelled."));
+                        return;
+                    }
                     if (!plugin.isEnabled()) {
                         loading.set(false);
                         started.completeExceptionally(new IllegalStateException(
@@ -150,7 +163,7 @@ public final class ResidentBehaviorService {
                     }
                 });
             } catch (RuntimeException schedulingError) {
-                loading.set(false);
+                if (generation == lifecycleGeneration.get()) loading.set(false);
                 plugin.getLogger().log(Level.SEVERE,
                         "Could not schedule resident behavior startup.", schedulingError);
                 started.completeExceptionally(schedulingError);
@@ -244,7 +257,9 @@ public final class ResidentBehaviorService {
                     if (production != null && !productionInFlight.contains(resident.id())
                             && workActions.performIfReady(resident.id(), entity, profile, behaviorTick)) {
                         productionInFlight.add(resident.id());
+                        long generation = lifecycleGeneration.get();
                         production.produceAvailable(resident.id()).whenComplete((produced, error) -> {
+                            if (generation != lifecycleGeneration.get()) return;
                             productionInFlight.remove(resident.id());
                             if (error != null) {
                                 plugin.getLogger().log(Level.WARNING,
@@ -310,9 +325,12 @@ public final class ResidentBehaviorService {
             ResidentProfile updated = needsController.advance(current, activity);
             java.util.UUID needsWorldId = needsWorld.getUID();
             long persistedWorldDay = needsWorldDay;
+            long generation = lifecycleGeneration.get();
             profileRepository.saveNeedsIfNewDay(updated, needsWorldId, persistedWorldDay)
                     .whenComplete((saved, error) -> {
+                        if (generation != lifecycleGeneration.get()) return;
                         Runnable finish = () -> {
+                            if (generation != lifecycleGeneration.get()) return;
                             needsInFlight.remove(resident.id());
                             if (error != null) {
                                 plugin.getLogger().log(Level.WARNING,
@@ -323,14 +341,14 @@ public final class ResidentBehaviorService {
                             }
                         };
                         if (!plugin.isEnabled()) {
-                            needsInFlight.remove(resident.id());
+                            if (generation == lifecycleGeneration.get()) needsInFlight.remove(resident.id());
                             return;
                         }
                         try {
                             if (Bukkit.isPrimaryThread()) finish.run();
                             else Bukkit.getScheduler().runTask(plugin, finish);
                         } catch (RuntimeException schedulingError) {
-                            needsInFlight.remove(resident.id());
+                            if (generation == lifecycleGeneration.get()) needsInFlight.remove(resident.id());
                             plugin.getLogger().log(Level.WARNING,
                                     "Could not apply persisted resident needs to the runtime cache.",
                                     schedulingError);
@@ -347,9 +365,12 @@ public final class ResidentBehaviorService {
     /** Reloads schedules, destinations and profession profiles as one bulk snapshot. */
     public void reload() {
         if (!plugin.isEnabled()) return;
+        long generation = lifecycleGeneration.get();
         loadAllData().whenComplete((loaded, error) -> {
-            if (!plugin.isEnabled()) return;
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            if (generation != lifecycleGeneration.get() || !plugin.isEnabled()) return;
+            try {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                if (generation != lifecycleGeneration.get() || !plugin.isEnabled()) return;
                 if (error != null) {
                     plugin.getLogger().log(Level.WARNING,
                             "Could not refresh resident behavior cache.", error);
@@ -357,11 +378,18 @@ public final class ResidentBehaviorService {
                 }
                 applyLoadedData(loaded);
                 refreshResidentRoster();
-            });
+                });
+            } catch (RuntimeException schedulingError) {
+                if (generation == lifecycleGeneration.get()) {
+                    plugin.getLogger().log(Level.WARNING,
+                            "Could not schedule resident behavior cache refresh.", schedulingError);
+                }
+            }
         });
     }
 
     public void stop() {
+        lifecycleGeneration.incrementAndGet();
         if (taskId != -1) {
             Bukkit.getScheduler().cancelTask(taskId);
             taskId = -1;
