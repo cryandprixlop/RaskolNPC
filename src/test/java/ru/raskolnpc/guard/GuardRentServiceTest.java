@@ -307,6 +307,134 @@ class GuardRentServiceTest {
     }
 
     @Test
+    void successfulDueRentIsWithdrawnOnceAndResetsDebt() {
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
+            Plugin plugin = mock(Plugin.class);
+            when(plugin.isEnabled()).thenReturn(true);
+            NpcLifecycleService lifecycle = mock(NpcLifecycleService.class);
+            when(lifecycle.isReady()).thenReturn(true);
+            NpcEntityManager entities = mock(NpcEntityManager.class);
+            TownyTownBankEconomy economy = mock(TownyTownBankEconomy.class);
+            GuardRentPaymentRepository payments = mock(GuardRentPaymentRepository.class);
+            NpcRegistry registry = new NpcRegistry();
+            long dueAt = Instant.now().getEpochSecond() - 10;
+            NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Paid guard",
+                    null, "town-id", null,
+                    "{\\"dailyRent\\":10,\\"payerTownId\\":\\"town-id\\",\\"overdueDays\\":2,\\"nextRentAt\\":"
+                            + dueAt + "}");
+            registry.put(guard);
+
+            when(economy.withdraw(eq("town-id"), eq(10.0), anyString())).thenReturn(true);
+            when(payments.createIfAbsent(any(GuardRentPayment.class)))
+                    .thenReturn(CompletableFuture.completedFuture(true));
+            when(payments.markPaid(anyString())).thenReturn(CompletableFuture.completedFuture(true));
+            when(payments.applyPaid(anyString(), any(NpcRecord.class)))
+                    .thenReturn(CompletableFuture.completedFuture(true));
+
+            GuardRentService service = new GuardRentService(plugin, registry, lifecycle,
+                    entities, economy, payments, 3);
+
+            service.checkDueGuards();
+            service.checkDueGuards();
+
+            verify(economy, times(1)).withdraw(eq("town-id"), eq(10.0), anyString());
+            verify(payments).markPaid(anyString());
+            verify(payments).applyPaid(anyString(), any(NpcRecord.class));
+            assertEquals(0.0, GuardRentService.number(
+                    registry.get(guard.id()).orElseThrow().dataJson(), "overdueDays", -1));
+        }
+    }
+
+    @Test
+    void declinedDueRentMarksGuardInactiveAndIncrementsDebt() {
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
+            Plugin plugin = mock(Plugin.class);
+            when(plugin.isEnabled()).thenReturn(true);
+            NpcLifecycleService lifecycle = mock(NpcLifecycleService.class);
+            when(lifecycle.isReady()).thenReturn(true);
+            NpcEntityManager entities = mock(NpcEntityManager.class);
+            TownyTownBankEconomy economy = mock(TownyTownBankEconomy.class);
+            GuardRentPaymentRepository payments = mock(GuardRentPaymentRepository.class);
+            NpcRegistry registry = new NpcRegistry();
+            long dueAt = Instant.now().getEpochSecond() - 10;
+            NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Unpaid guard",
+                    null, "town-id", null,
+                    "{\\"dailyRent\\":10,\\"payerTownId\\":\\"town-id\\",\\"overdueDays\\":1,\\"nextRentAt\\":"
+                            + dueAt + "}");
+            registry.put(guard);
+
+            when(economy.withdraw(eq("town-id"), eq(10.0), anyString())).thenReturn(false);
+            when(payments.createIfAbsent(any(GuardRentPayment.class)))
+                    .thenReturn(CompletableFuture.completedFuture(true));
+            when(payments.markFailed(anyString(), anyString()))
+                    .thenReturn(CompletableFuture.completedFuture(true));
+            when(payments.applyDebt(anyString(), any(NpcRecord.class)))
+                    .thenReturn(CompletableFuture.completedFuture(true));
+
+            GuardRentService service = new GuardRentService(plugin, registry, lifecycle,
+                    entities, economy, payments, 3);
+
+            service.checkDueGuards();
+
+            verify(economy).withdraw(eq("town-id"), eq(10.0), anyString());
+            verify(payments).markFailed(anyString(), anyString());
+            verify(payments).applyDebt(anyString(), any(NpcRecord.class));
+            NpcRecord updated = registry.get(guard.id()).orElseThrow();
+            assertEquals(NpcState.INACTIVE, updated.state());
+            assertEquals(2.0, GuardRentService.number(updated.dataJson(), "overdueDays", -1));
+        }
+    }
+
+    @Test
+    void ambiguousDueRentIsFlaggedAndNeverAutomaticallyWithdrawnAgain() {
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
+            Plugin plugin = mock(Plugin.class);
+            when(plugin.isEnabled()).thenReturn(true);
+            when(plugin.getLogger()).thenReturn(java.util.logging.Logger.getLogger("rent-ambiguous-test"));
+            NpcLifecycleService lifecycle = mock(NpcLifecycleService.class);
+            when(lifecycle.isReady()).thenReturn(true);
+            NpcEntityManager entities = mock(NpcEntityManager.class);
+            TownyTownBankEconomy economy = mock(TownyTownBankEconomy.class);
+            GuardRentPaymentRepository payments = mock(GuardRentPaymentRepository.class);
+            NpcRegistry registry = new NpcRegistry();
+            long dueAt = Instant.now().getEpochSecond() - 10;
+            NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Ambiguous rent guard",
+                    null, "town-id", null,
+                    "{\\"dailyRent\\":10,\\"payerTownId\\":\\"town-id\\",\\"overdueDays\\":0,\\"nextRentAt\\":"
+                            + dueAt + "}");
+            registry.put(guard);
+            GuardRentPayment existing = new GuardRentPayment("ambiguous-payment", guard.id(),
+                    dueAt, "town-id", 10, GuardRentPaymentStatus.REVIEW_REQUIRED,
+                    1, dueAt + 86_400, "bank result unknown", null, null);
+
+            when(economy.withdraw(eq("town-id"), eq(10.0), anyString()))
+                    .thenThrow(new IllegalStateException("bank response lost"));
+            when(payments.createIfAbsent(any(GuardRentPayment.class)))
+                    .thenReturn(CompletableFuture.completedFuture(true),
+                            CompletableFuture.completedFuture(false));
+            when(payments.markReviewRequired(anyString(), anyString()))
+                    .thenReturn(CompletableFuture.completedFuture(true));
+            when(payments.findByDue(guard.id(), dueAt))
+                    .thenReturn(CompletableFuture.completedFuture(java.util.Optional.of(existing)));
+
+            GuardRentService service = new GuardRentService(plugin, registry, lifecycle,
+                    entities, economy, payments, 3);
+
+            service.checkDueGuards();
+            service.checkDueGuards();
+
+            verify(economy, times(1)).withdraw(eq("town-id"), eq(10.0), anyString());
+            verify(payments).markReviewRequired(anyString(), contains("result is unknown"));
+            verify(payments).findByDue(guard.id(), dueAt);
+            verify(payments, never()).markPaid(anyString());
+            verify(payments, never()).markFailed(anyString(), anyString());
+        }
+    }
+
+    @Test
     void startAndPollingAreRejectedWithoutTownyEconomy() {
         try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
             bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
