@@ -350,12 +350,17 @@ public final class NpcCommandService {
                                             }
                                             return journal.transition(payment.paymentId(),
                                                             "DEBIT_CONFIRMED", "COMPLETED", null)
-                                                    .thenApply(completed -> {
-                                                        if (!completed) throw new CompletionException(
-                                                                new IllegalStateException("Guard spawned, but "
-                                                                        + "hiring completion was not persisted."));
-                                                        return new GuardHiringService.HireResult(
-                                                                level, payment.hireCost(), dailyRent);
+                                                    .thenCompose(completed -> {
+                                                        if (!completed) return markHiringReview(
+                                                                journal, payment.paymentId(),
+                                                                "DEBIT_CONFIRMED",
+                                                                "Guard spawned, but hiring completion "
+                                                                        + "could not be persisted; manual review required.",
+                                                                new IllegalStateException(
+                                                                        "Hiring completion was not persisted."));
+                                                        return CompletableFuture.completedFuture(
+                                                                new GuardHiringService.HireResult(
+                                                                        level, payment.hireCost(), dailyRent));
                                                     });
                                         }).thenCompose(java.util.function.Function.identity());
                         return spawn;
