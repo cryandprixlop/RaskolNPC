@@ -1,10 +1,14 @@
 package ru.raskolnpc.npc.resident;
 
+import com.destroystokyo.paper.entity.Pathfinder;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Openable;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Mob;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -15,8 +19,8 @@ import java.util.PriorityQueue;
 import java.util.UUID;
 
 /**
- * Moves AI-disabled resident entities in small, collision-checked teleport steps.
- * A bounded local A* search is used only when direct and lateral movement are blocked.
+ * Moves AI-disabled resident entities along Paper's native mob path when available.
+ * A bounded local search remains as a fallback for openable gates and unusual blocks.
  * All world access stays on the caller thread and never loads chunks.
  */
 public final class ResidentMovementController {
@@ -89,30 +93,36 @@ public final class ResidentMovementController {
             return true;
         }
 
+        // Villagers and other mobs use Minecraft's own navigation graph first.
+        // This avoids the old Manhattan-only route that hugged walls and corners.
+        if (entity instanceof Mob) {
+            return followOrFindRoute(entity, current, destination, world);
+        }
+
         double directionX = dx / distance;
         double directionZ = dz / distance;
         double travel = Math.min(stepSize, distance);
-        Location direct = step(current, directionX * travel, directionZ * travel);
-        if (isSafeStep(world, direct)) {
+        Location direct = step(current, directionX * travel, 0.0, directionZ * travel);
+        if (isSafeStep(world, direct, false, false)) {
             routes.remove(entity.getUniqueId());
             return entity.teleport(direct);
         }
 
-        // Preserve the cheap single-obstacle sidestep before invoking route search.
+        // Preserve the cheap single-obstacle sidestep for non-mob entity providers.
         double forward = Math.min(travel, stepSize * 0.5);
         double lateral = Math.min(stepSize, 0.75);
         Location left = step(current,
-                directionX * forward - directionZ * lateral,
+                directionX * forward - directionZ * lateral, 0.0,
                 directionZ * forward + directionX * lateral);
-        if (isSafeStep(world, left) && entity.teleport(left)) {
+        if (isSafeStep(world, left, false, false) && entity.teleport(left)) {
             routes.remove(entity.getUniqueId());
             return true;
         }
 
         Location right = step(current,
-                directionX * forward + directionZ * lateral,
+                directionX * forward + directionZ * lateral, 0.0,
                 directionZ * forward - directionX * lateral);
-        if (isSafeStep(world, right) && entity.teleport(right)) {
+        if (isSafeStep(world, right, false, false) && entity.teleport(right)) {
             routes.remove(entity.getUniqueId());
             return true;
         }
@@ -128,7 +138,7 @@ public final class ResidentMovementController {
         CachedRoute route = routes.get(entityId);
         if (route == null || !route.worldId.equals(world.getUID())
                 || route.targetX != targetX || route.targetZ != targetZ) {
-            route = findRoute(current, destination, world);
+            route = findRoute(entity, current, destination, world);
             if (route == null) {
                 routes.remove(entityId);
                 return false;
@@ -138,17 +148,24 @@ public final class ResidentMovementController {
 
         while (route.index < route.waypoints.size()) {
             Location waypoint = route.waypoints.get(route.index);
+            if (waypoint.getWorld() == null
+                    || !world.getUID().equals(waypoint.getWorld().getUID())) {
+                routes.remove(entityId);
+                return false;
+            }
             double wx = waypoint.getX() - current.getX();
+            double wy = waypoint.getY() - current.getY();
             double wz = waypoint.getZ() - current.getZ();
-            double distance = Math.sqrt(wx * wx + wz * wz);
+            double distance = Math.sqrt(wx * wx + wy * wy + wz * wz);
             if (distance <= 0.25) {
                 route.index++;
                 continue;
             }
-            Location next = step(current,
-                    wx / distance * Math.min(stepSize, distance),
-                    wz / distance * Math.min(stepSize, distance));
-            if (!isSafeStep(world, next)) {
+
+            double travel = Math.min(stepSize, distance);
+            Location next = step(current, wx / distance * travel,
+                    wy / distance * travel, wz / distance * travel);
+            if (!isSafeStep(world, next, false, true)) {
                 routes.remove(entityId);
                 return false;
             }
@@ -156,12 +173,62 @@ public final class ResidentMovementController {
             if (!moved) routes.remove(entityId);
             return moved;
         }
+
         routes.remove(entityId);
-        return false;
+        double remainingX = destination.getX() - current.getX();
+        double remainingZ = destination.getZ() - current.getZ();
+        return Math.sqrt(remainingX * remainingX + remainingZ * remainingZ) <= 0.75;
     }
 
-    /** Inspects at most MAX_SEARCH_NODES cells and never reads an unloaded chunk. */
-    private CachedRoute findRoute(Location current, Location destination, World world) {
+    private CachedRoute findRoute(Entity entity, Location current,
+                                  Location destination, World world) {
+        if (entity instanceof Mob mob) {
+            CachedRoute nativeRoute = findNativeRoute(mob, destination, world);
+            if (nativeRoute != null) return nativeRoute;
+        }
+        return findGridRoute(current, destination, world);
+    }
+
+    /**
+     * Uses Paper's native Minecraft navigation calculation without handing movement
+     * control to vanilla AI. Door opening is enabled; closed fence gates are handled
+     * by the local fallback because Minecraft does not classify every gate as a door.
+     */
+    private CachedRoute findNativeRoute(Mob mob, Location destination, World world) {
+        try {
+            Pathfinder pathfinder = mob.getPathfinder();
+            pathfinder.setCanOpenDoors(true);
+            pathfinder.setCanPassDoors(true);
+            Pathfinder.PathResult result = pathfinder.findPath(destination);
+            if (result == null || !result.canReachFinalPoint()) return null;
+
+            List<Location> points = result.getPoints();
+            int first = Math.max(0, result.getNextPointIndex());
+            List<Location> remaining = new ArrayList<>();
+            for (int i = first; i < points.size(); i++) {
+                Location point = points.get(i);
+                if (point == null || point.getWorld() == null
+                        || !world.getUID().equals(point.getWorld().getUID())) continue;
+                remaining.add(point.clone());
+            }
+            if (remaining.isEmpty()) {
+                Location finalPoint = result.getFinalPoint();
+                if (finalPoint != null && finalPoint.getWorld() != null
+                        && world.getUID().equals(finalPoint.getWorld().getUID())) {
+                    remaining.add(finalPoint.clone());
+                }
+            }
+            return remaining.isEmpty() ? null
+                    : new CachedRoute(world.getUID(), destination.getBlockX(),
+                            destination.getBlockZ(), remaining);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // Keep residents safe if a server fork exposes an incompatible pathfinder.
+            return null;
+        }
+    }
+
+    /** Inspects a bounded number of cells and never reads an unloaded chunk. */
+    private CachedRoute findGridRoute(Location current, Location destination, World world) {
         int startX = current.getBlockX();
         int startZ = current.getBlockZ();
         int targetX = destination.getBlockX();
@@ -196,7 +263,7 @@ public final class ResidentMovementController {
                 if (nextCost >= costs.getOrDefault(nextKey, Integer.MAX_VALUE)) continue;
                 Location candidate = new Location(world, nextX + 0.5,
                         current.getY(), nextZ + 0.5, current.getYaw(), current.getPitch());
-                if (!isSafeStep(world, candidate)) continue;
+                if (!isSafeStep(world, candidate, true, false)) continue;
                 parents.put(nextKey, node.key);
                 costs.put(nextKey, nextCost);
                 open.add(new SearchNode(nextX, nextZ, nextCost, targetX, targetZ));
@@ -224,14 +291,18 @@ public final class ResidentMovementController {
         return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
-    private static Location step(Location current, double dx, double dz) {
-        Location next = current.clone().add(dx, 0.0, dz);
-        next.setYaw(current.getYaw());
+    private static Location step(Location current, double dx, double dy, double dz) {
+        Location next = current.clone().add(dx, dy, dz);
+        if (Math.abs(dx) > 0.0001 || Math.abs(dz) > 0.0001) {
+            // Minecraft yaw 0 faces south (+Z); this keeps the model facing its travel.
+            next.setYaw((float) Math.toDegrees(Math.atan2(-dx, dz)));
+        }
         next.setPitch(current.getPitch());
         return next;
     }
 
-    private static boolean isSafeStep(World world, Location next) {
+    private static boolean isSafeStep(World world, Location next,
+                                      boolean allowOpenables, boolean openOpenables) {
         int chunkX = next.getBlockX() >> 4;
         int chunkZ = next.getBlockZ() >> 4;
         if (!world.isChunkLoaded(chunkX, chunkZ)) return false;
@@ -239,12 +310,24 @@ public final class ResidentMovementController {
         Block feet = world.getBlockAt(next);
         Block head = world.getBlockAt(next.getBlockX(), next.getBlockY() + 1, next.getBlockZ());
         Block floor = world.getBlockAt(next.getBlockX(), next.getBlockY() - 1, next.getBlockZ());
-        Material feetType = feet.getType();
-        Material headType = head.getType();
         Material floorType = floor.getType();
-        return feet.isPassable() && head.isPassable()
-                && !isHazardous(feetType) && !isHazardous(headType)
+        return canOccupy(feet, allowOpenables, openOpenables)
+                && canOccupy(head, allowOpenables, openOpenables)
+                && !isHazardous(feet.getType()) && !isHazardous(head.getType())
                 && floorType.isSolid() && !isHazardous(floorType);
+    }
+
+    private static boolean canOccupy(Block block, boolean allowOpenables, boolean openOpenables) {
+        if (block.isPassable()) return true;
+        BlockData data = block.getBlockData();
+        if (!(data instanceof Openable openable)) return false;
+        if (openable.isOpen()) return true;
+        if (openOpenables) {
+            openable.setOpen(true);
+            block.setBlockData(data);
+            return block.isPassable() || openable.isOpen();
+        }
+        return allowOpenables;
     }
 
     private static boolean isHazardous(Material material) {
