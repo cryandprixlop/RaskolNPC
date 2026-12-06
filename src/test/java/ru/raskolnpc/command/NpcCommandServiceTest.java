@@ -488,10 +488,17 @@ class NpcCommandServiceTest {
                 return mock(org.bukkit.scheduler.BukkitTask.class);
             });
 
-            assertThrows(CompletionException.class,
+            CompletionException failure = assertThrows(CompletionException.class,
                     () -> service.hireGuard("Guard", 1, player).join());
+            Throwable root = failure;
+            while (root.getCause() != null) root = root.getCause();
+            assertEquals("Hiring completion was not persisted.", root.getMessage());
         }
 
+        verify(lifecycle).create(eq(NpcType.GUARD), eq("Guard"), any(), eq("town-1"),
+                eq("nation-1"), anyString(),
+                any(ru.raskolnpc.npc.entity.NpcSpawnLocation.class));
+        verify(journal).attachNpcId(anyString(), anyString());
         verify(entities).spawnAsync(eq(guard), any(Location.class));
         verify(bank).withdraw(eq("town-1"), eq(100.0), anyString());
         verify(bank, never()).deposit(anyString(), anyDouble(), anyString());
