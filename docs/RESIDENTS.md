@@ -49,6 +49,33 @@ Schedule days accept English day names and the supported Russian abbreviations. 
 
 A `complete` review resolution uses the reward and stock snapshot captured when the submission was reserved. A `retry` resolution removes the review record only if the original assignment is still active. Neither operation can be applied twice.
 
+## Resident movement quick start
+
+Movement is opt-in through saved destinations and a weekly schedule. A newly created resident with no configured destination has nowhere to walk to; this is expected.
+
+For a simple movement check, replace `<UUID>` with the resident UUID:
+
+1. Stand at the intended home location and save it:
+   `/raskolnpc resident setpoint <UUID> HOME`
+2. Stand at the intended work location and save it:
+   `/raskolnpc resident setpoint <UUID> WORK`
+3. Add an all-day movement entry for each in-game weekday. Using `ERRAND` avoids triggering the scheduled work-production action while still directing the resident to the WORK point:
+
+```text
+/raskolnpc resident schedule add <UUID> MONDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <UUID> TUESDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <UUID> WEDNESDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <UUID> THURSDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <UUID> FRIDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <UUID> SATURDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <UUID> SUNDAY 00:00 24:00 ERRAND WORK
+```
+
+4. Confirm the entries with `/raskolnpc resident schedule list <UUID>`.
+5. Keep the resident and both destination chunks loaded while observing movement. The resident moves in bounded steps; it does not teleport or force-load chunks.
+
+Schedule day and time are derived from the resident's own Minecraft world: the world age advances the seven-day cycle (day zero is Monday), and the world's time-of-day is mapped to the displayed `HH:mm` interval. These are not real-world weekdays or wall-clock time. When no entry is active, the resident returns toward HOME. To test a normal routine later, replace the all-day entries with narrower intervals and add other activities/destinations.
+
 ## Quest configuration
 
 Example:
@@ -102,7 +129,7 @@ Invalid YAML does not replace the currently active dialogue catalog. After editi
 
 ## Persistence and recovery
 
-SQLite migrations currently cover NPC identity, resident profiles, schedules, quests, reputation, review records, reward snapshots, business stock, and the provider-neutral trade journal (schema version 21). Trade rows retain the resident's historical NPC identifier and original business/profession without a foreign key to the live resident profile, so deleting a resident does not erase transaction audit history. Resident deletion is blocked while any trade is in `STOCK_RESERVED`, `PAYMENT_PENDING`, `PAID`, `REFUND_PENDING`, or `REVIEW_REQUIRED`; terminal `DELIVERED`, `CANCELLED`, and `REFUNDED` trades remain in the audit journal after deletion. The resident quest flow is designed to prevent duplicate rewards after replay or restart. Review records should be inspected before manual resolution; `complete` means an administrator has verified that the delivery should be treated as completed.
+SQLite migrations currently cover NPC identity, resident profiles, schedules, quests, reputation, review records, reward snapshots, business stock, and the provider-neutral trade journal (schema version 25). Trade rows retain the resident's historical NPC identifier and original business/profession without a foreign key to the live resident profile, so deleting a resident does not erase transaction audit history. Resident deletion is blocked while any trade is in `STOCK_RESERVED`, `PAYMENT_PENDING`, `PAID`, `REFUND_PENDING`, or `REVIEW_REQUIRED`; terminal `DELIVERED`, `CANCELLED`, and `REFUNDED` trades remain in the audit journal after deletion. The resident quest flow is designed to prevent duplicate rewards after replay or restart. Review records should be inspected before manual resolution; `complete` means an administrator has verified that the delivery should be treated as completed.
 
 ## Performance notes
 
