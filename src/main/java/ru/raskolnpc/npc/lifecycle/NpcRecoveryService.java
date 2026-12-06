@@ -200,16 +200,17 @@ public final class NpcRecoveryService {
                 if (plugin.isEnabled()) {
                     plugin.getLogger().log(Level.SEVERE,
                             "Could not save guard equipment before entity recovery: " + id, saveError);
-                    try {
-                        runOnMainThread(() -> {
-                            onSnapshotFailure.run();
-                            return CompletableFuture.completedFuture(null);
-                        });
-                    } catch (RuntimeException restoreError) {
-                        plugin.getLogger().log(Level.SEVERE,
-                                "Could not restore death drops after equipment snapshot failure: " + id,
-                                restoreError);
-                    }
+                    runOnMainThread(() -> {
+                        onSnapshotFailure.run();
+                        return CompletableFuture.completedFuture(null);
+                    }).whenComplete((nothing, restoreError) -> {
+                        if (restoreError != null) {
+                            plugin.getLogger().log(Level.SEVERE,
+                                    "Could not schedule death-drop restoration after equipment snapshot failure: "
+                                            + id + ". Drops remain pending for the synchronous plugin shutdown fallback.",
+                                    restoreError);
+                        }
+                    });
                 }
                 return;
             }
@@ -365,6 +366,13 @@ public final class NpcRecoveryService {
                     runOnMainThread(() -> {
                         onRecoveryFailure.run();
                         return CompletableFuture.completedFuture(null);
+                    }).whenComplete((nothing, restoreError) -> {
+                        if (restoreError != null) {
+                            plugin.getLogger().log(Level.SEVERE,
+                                    "Could not schedule death-drop fallback after deletion-state lookup failed: "
+                                            + id + ". Drops remain pending for plugin shutdown.",
+                                    restoreError);
+                        }
                     });
                 }
                 return;
@@ -407,6 +415,13 @@ public final class NpcRecoveryService {
                         runOnMainThread(() -> {
                             onRecoveryFailure.run();
                             return CompletableFuture.completedFuture(null);
+                        }).whenComplete((nothing, restoreError) -> {
+                            if (restoreError != null) {
+                                plugin.getLogger().log(Level.SEVERE,
+                                        "Could not schedule death-drop fallback after guard recovery failed: "
+                                                + id + ". Drops remain pending for plugin shutdown.",
+                                        restoreError);
+                            }
                         });
                     }
                 }
