@@ -372,6 +372,142 @@ class NpcCommandServiceTest {
         verifyNoInteractions(lifecycle);
     }
 
+
+    @Test
+    void completesGuardHireOnlyAfterDebitCreationBindingAndSpawnArePersisted() {
+        Plugin plugin = mock(Plugin.class);
+        when(plugin.isEnabled()).thenReturn(true);
+        Player player = mock(Player.class);
+        Location location = guardTestLocation();
+        when(player.getLocation()).thenReturn(location);
+        when(player.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+        TownyKingdomGuardAccess access = mock(TownyKingdomGuardAccess.class);
+        when(access.resolvePlacement(eq(player), any(Location.class)))
+                .thenReturn(new TownyKingdomGuardAccess.Placement("town-1", "nation-1", true));
+        TownyTownBankEconomy bank = mock(TownyTownBankEconomy.class);
+        when(bank.withdraw(eq("town-1"), eq(100.0), anyString())).thenReturn(true);
+        GuardHiringPaymentRepository journal = mock(GuardHiringPaymentRepository.class);
+        when(journal.create(any())).thenReturn(CompletableFuture.completedFuture(true));
+        when(journal.transition(anyString(), anyString(), anyString(), nullable(String.class)))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        when(journal.attachNpcId(anyString(), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Guard",
+                player.getUniqueId(), "town-1", "nation-1", "{}",
+                ru.raskolnpc.npc.entity.NpcSpawnLocation.from(location));
+        NpcLifecycleService lifecycle = mock(NpcLifecycleService.class);
+        when(lifecycle.create(eq(NpcType.GUARD), eq("Guard"), any(), eq("town-1"),
+                eq("nation-1"), anyString(),
+                any(ru.raskolnpc.npc.entity.NpcSpawnLocation.class)))
+                .thenReturn(CompletableFuture.completedFuture(guard));
+        NpcEntityManager entities = mock(NpcEntityManager.class);
+        when(entities.spawnAsync(eq(guard), any(Location.class)))
+                .thenReturn(CompletableFuture.completedFuture(guard));
+        NpcCommandService service = new NpcCommandService(plugin, lifecycle,
+                new NpcRegistry(), entities, null, new TownyNpcLimitService(), 15,
+                access, bank, new KingdomGuardService(), 30, 100, 10);
+        service.setGuardHiringPaymentRepository(journal);
+        org.bukkit.scheduler.BukkitScheduler scheduler =
+                mock(org.bukkit.scheduler.BukkitScheduler.class);
+
+        try (org.mockito.MockedStatic<org.bukkit.Bukkit> bukkit =
+                     mockStatic(org.bukkit.Bukkit.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            bukkit.when(org.bukkit.Bukkit::getScheduler).thenReturn(scheduler);
+            when(scheduler.runTask(eq(plugin), any(Runnable.class))).thenAnswer(invocation -> {
+                ((Runnable) invocation.getArgument(1)).run();
+                return mock(org.bukkit.scheduler.BukkitTask.class);
+            });
+
+            var result = service.hireGuard("Guard", 1, player).join();
+
+            assertEquals(1, result.level());
+            assertEquals(100.0, result.hireCost());
+            assertEquals(10.0, result.dailyRent());
+        }
+
+        verify(bank).withdraw(eq("town-1"), eq(100.0), anyString());
+        verify(lifecycle).create(eq(NpcType.GUARD), eq("Guard"), any(),
+                eq("town-1"), eq("nation-1"), anyString(),
+                any(ru.raskolnpc.npc.entity.NpcSpawnLocation.class));
+        verify(journal).attachNpcId(anyString(), eq(guard.id().toString()));
+        verify(entities).spawnAsync(eq(guard), any(Location.class));
+        verify(journal).transition(anyString(), eq("IN_PROGRESS"),
+                eq("DEBIT_CONFIRMED"), isNull());
+        verify(journal).transition(anyString(), eq("DEBIT_CONFIRMED"),
+                eq("COMPLETED"), isNull());
+        verify(bank, never()).deposit(anyString(), anyDouble(), anyString());
+    }
+
+    @Test
+    void refundsConfirmedHireOnlyAfterFailedSpawnHasBeenCleanedUp() {
+        Plugin plugin = mock(Plugin.class);
+        when(plugin.isEnabled()).thenReturn(true);
+        Player player = mock(Player.class);
+        Location location = guardTestLocation();
+        when(player.getLocation()).thenReturn(location);
+        when(player.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+        TownyKingdomGuardAccess access = mock(TownyKingdomGuardAccess.class);
+        when(access.resolvePlacement(eq(player), any(Location.class)))
+                .thenReturn(new TownyKingdomGuardAccess.Placement("town-1", "nation-1", true));
+        TownyTownBankEconomy bank = mock(TownyTownBankEconomy.class);
+        when(bank.withdraw(eq("town-1"), eq(100.0), anyString())).thenReturn(true);
+        when(bank.deposit(eq("town-1"), eq(100.0), anyString())).thenReturn(true);
+        GuardHiringPaymentRepository journal = mock(GuardHiringPaymentRepository.class);
+        when(journal.create(any())).thenReturn(CompletableFuture.completedFuture(true));
+        when(journal.transition(anyString(), anyString(), anyString(), nullable(String.class)))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        when(journal.attachNpcId(anyString(), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Guard",
+                player.getUniqueId(), "town-1", "nation-1", "{}",
+                ru.raskolnpc.npc.entity.NpcSpawnLocation.from(location));
+        NpcLifecycleService lifecycle = mock(NpcLifecycleService.class);
+        when(lifecycle.create(eq(NpcType.GUARD), eq("Guard"), any(), eq("town-1"),
+                eq("nation-1"), anyString(),
+                any(ru.raskolnpc.npc.entity.NpcSpawnLocation.class)))
+                .thenReturn(CompletableFuture.completedFuture(guard));
+        when(lifecycle.delete(guard.id())).thenReturn(CompletableFuture.completedFuture(true));
+        when(lifecycle.completeDeletion(guard.id()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        NpcEntityManager entities = mock(NpcEntityManager.class);
+        when(entities.spawnAsync(eq(guard), any(Location.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("spawn failed")));
+        when(entities.remove(guard.id())).thenReturn(true);
+        NpcCommandService service = new NpcCommandService(plugin, lifecycle,
+                new NpcRegistry(), entities, null, new TownyNpcLimitService(), 15,
+                access, bank, new KingdomGuardService(), 30, 100, 10);
+        service.setGuardHiringPaymentRepository(journal);
+        org.bukkit.scheduler.BukkitScheduler scheduler =
+                mock(org.bukkit.scheduler.BukkitScheduler.class);
+
+        try (org.mockito.MockedStatic<org.bukkit.Bukkit> bukkit =
+                     mockStatic(org.bukkit.Bukkit.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            bukkit.when(org.bukkit.Bukkit::getScheduler).thenReturn(scheduler);
+            when(scheduler.runTask(eq(plugin), any(Runnable.class))).thenAnswer(invocation -> {
+                ((Runnable) invocation.getArgument(1)).run();
+                return mock(org.bukkit.scheduler.BukkitTask.class);
+            });
+
+            assertThrows(CompletionException.class,
+                    () -> service.hireGuard("Guard", 1, player).join());
+        }
+
+        verify(entities).remove(guard.id());
+        verify(lifecycle).delete(guard.id());
+        verify(lifecycle).completeDeletion(guard.id());
+        verify(bank).deposit(eq("town-1"), eq(100.0), anyString());
+        verify(journal).transition(anyString(), eq("DEBIT_CONFIRMED"),
+                eq("REFUND_IN_PROGRESS"), anyString());
+        verify(journal).transition(anyString(), eq("REFUND_IN_PROGRESS"),
+                eq("REFUNDED"), isNull());
+    }
+
+    private Location guardTestLocation() {
+        org.bukkit.World world = mock(org.bukkit.World.class);
+        when(world.getUID()).thenReturn(java.util.UUID.randomUUID());
+        return new Location(world, 10, 64, 10);
+    }
+
     @Test
     void concurrentGuardHiresCannotExceedNationLimitWhenOnlyOneSlotRemains() {
         NpcRegistry registry = new NpcRegistry();
