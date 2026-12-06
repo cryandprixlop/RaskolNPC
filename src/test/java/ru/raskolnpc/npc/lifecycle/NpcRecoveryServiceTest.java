@@ -520,7 +520,7 @@ class NpcRecoveryServiceTest {
                 .when(scheduler).runTask(eq(plugin), any(Runnable.class));
         EntityDeathEvent event = deathEvent(deadGuard);
 
-        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class, CALLS_REAL_METHODS)) {
             bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
             bukkit.when(Bukkit::getScheduler).thenReturn(scheduler);
 
