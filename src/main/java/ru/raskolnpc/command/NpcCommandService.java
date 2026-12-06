@@ -289,7 +289,9 @@ public final class NpcCommandService {
                 }
                 return journal.transition(paymentId, "IN_PROGRESS", "DEBIT_CONFIRMED", null)
                         .thenCompose(marked -> {
-                            if (!marked) return CompletableFuture.failedFuture(
+                            if (!marked) return markHiringReview(journal, paymentId, "IN_PROGRESS",
+                                    "Towny debit was confirmed, but DEBIT_CONFIRMED could not be "
+                                            + "persisted; immediate review transition was attempted.",
                                     new IllegalStateException("Списание подтверждено, но результат "
                                             + "не записан. Требуется ручная проверка."));
                             return createGuardAfterConfirmedDebit(journal, payment, placement,
