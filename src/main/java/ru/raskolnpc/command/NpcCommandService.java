@@ -329,7 +329,11 @@ public final class NpcCommandService {
                                 + safeMessage(unwrap(creationError)), unwrap(creationError));
             }
             return journal.attachNpcId(payment.paymentId(), record.id().toString())
-                    .thenCompose(attached -> {
+                    .handle((attached, attachError) -> {
+                        if (attachError != null) return markHiringReview(journal, payment.paymentId(),
+                                "Created guard, but attaching its ID to the hiring payment failed: "
+                                        + safeMessage(unwrap(attachError)),
+                                unwrap(attachError));
                         if (!attached) return markHiringReview(journal, payment.paymentId(),
                                 "Could not attach created NPC ID to the confirmed hiring payment.",
                                 new IllegalStateException("Could not attach NPC ID."));
@@ -350,7 +354,14 @@ public final class NpcCommandService {
                                             }
                                             return journal.transition(payment.paymentId(),
                                                             "DEBIT_CONFIRMED", "COMPLETED", null)
-                                                    .thenCompose(completed -> {
+                                                    .handle((completed, completionError) -> {
+                                                        if (completionError != null) {
+                                                            Throwable cause = unwrap(completionError);
+                                                            return markHiringReview(journal, payment.paymentId(),
+                                                                    "Guard spawned, but the hiring completion "
+                                                                            + "journal result is unknown; manual review required: "
+                                                                            + safeMessage(cause), cause);
+                                                        }
                                                         if (!completed) return markHiringReview(
                                                                 journal, payment.paymentId(),
                                                                 "DEBIT_CONFIRMED",
@@ -361,10 +372,10 @@ public final class NpcCommandService {
                                                         return CompletableFuture.completedFuture(
                                                                 new GuardHiringService.HireResult(
                                                                         level, payment.hireCost(), dailyRent));
-                                                    });
+                                                    }).thenCompose(java.util.function.Function.identity());
                                         }).thenCompose(java.util.function.Function.identity());
                         return spawn;
-                    });
+                    }).thenCompose(java.util.function.Function.identity());
         }).thenCompose(java.util.function.Function.identity());
     }
 
