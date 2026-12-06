@@ -321,7 +321,7 @@ class GuardRentServiceTest {
             long dueAt = Instant.now().getEpochSecond() - 10;
             NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Paid guard",
                     null, "town-id", null,
-                    "{\\"dailyRent\\":10,\\"payerTownId\\":\\"town-id\\",\\"overdueDays\\":2,\\"nextRentAt\\":"
+                    "{\"dailyRent\":10,\"payerTownId\":\"town-id\",\"overdueDays\":2,\"nextRentAt\":"
                             + dueAt + "}");
             registry.put(guard);
 
@@ -361,7 +361,7 @@ class GuardRentServiceTest {
             long dueAt = Instant.now().getEpochSecond() - 10;
             NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Unpaid guard",
                     null, "town-id", null,
-                    "{\\"dailyRent\\":10,\\"payerTownId\\":\\"town-id\\",\\"overdueDays\\":1,\\"nextRentAt\\":"
+                    "{\"dailyRent\":10,\"payerTownId\":\"town-id\",\"overdueDays\":1,\"nextRentAt\":"
                             + dueAt + "}");
             registry.put(guard);
 
@@ -403,7 +403,7 @@ class GuardRentServiceTest {
             long dueAt = Instant.now().getEpochSecond() - 10;
             NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Ambiguous rent guard",
                     null, "town-id", null,
-                    "{\\"dailyRent\\":10,\\"payerTownId\\":\\"town-id\\",\\"overdueDays\\":0,\\"nextRentAt\\":"
+                    "{\"dailyRent\":10,\"payerTownId\":\"town-id\",\"overdueDays\":0,\"nextRentAt\":"
                             + dueAt + "}");
             registry.put(guard);
             GuardRentPayment existing = new GuardRentPayment("ambiguous-payment", guard.id(),
