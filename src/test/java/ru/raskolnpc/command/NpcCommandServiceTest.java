@@ -454,12 +454,12 @@ class NpcCommandServiceTest {
         GuardHiringPaymentRepository journal = mock(GuardHiringPaymentRepository.class);
         when(journal.create(any())).thenReturn(CompletableFuture.completedFuture(true));
         when(journal.transition(anyString(), anyString(), anyString(), nullable(String.class)))
-                .thenReturn(CompletableFuture.completedFuture(true));
-        when(journal.transition(anyString(), eq("DEBIT_CONFIRMED"), eq("COMPLETED"), isNull()))
-                .thenReturn(CompletableFuture.completedFuture(false));
-        when(journal.transition(anyString(), eq("DEBIT_CONFIRMED"),
-                eq("REVIEW_REQUIRED"), anyString()))
-                .thenReturn(CompletableFuture.completedFuture(true));
+                .thenAnswer(invocation -> {
+                    String from = invocation.getArgument(1);
+                    String to = invocation.getArgument(2);
+                    return CompletableFuture.completedFuture(
+                            !("DEBIT_CONFIRMED".equals(from) && "COMPLETED".equals(to)));
+                });
         when(journal.attachNpcId(anyString(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(true));
         NpcRecord guard = NpcRecord.create(NpcType.GUARD, "Guard",
