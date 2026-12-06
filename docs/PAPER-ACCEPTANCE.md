@@ -32,7 +32,9 @@ Run this plan on a disposable staging server with backups. Do not run payment sc
 
 ## 2. Resident runtime roster
 
-- Start with zero residents, create one resident after startup, assign HOME and WORK destinations, and verify it begins moving without a plugin restart.
+- Start with zero residents and create one resident after startup. Stand at two safe, loaded locations and run `/raskolnpc resident setpoint <UUID> HOME` and `/raskolnpc resident setpoint <UUID> WORK`.
+- For a movement-only check that does not invoke work production, add one all-day `ERRAND → WORK` schedule entry for each day (MONDAY through SUNDAY) with `/raskolnpc resident schedule add <UUID> <DAY> 00:00 24:00 ERRAND WORK`; confirm with `/raskolnpc resident schedule list <UUID>`.
+- Schedule weekday and time are based on the resident's own Minecraft world age/time, not real-world weekdays or wall-clock time. Keep both destination chunks loaded during the observation and verify it moves without a plugin restart.
 - Create additional residents, then delete one; verify the behavior roster follows the registry and deleted residents are no longer processed.
 - Change a schedule/destination while residents are active; verify the next loaded behavior snapshot is used.
 - Put a destination in an unloaded chunk; verify no chunk is force-loaded and the resident waits until it is loaded.
