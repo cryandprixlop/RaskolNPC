@@ -5,16 +5,48 @@ import org.junit.jupiter.api.Test;
 import ru.raskolnpc.npc.entity.NpcEntityManager;
 import ru.raskolnpc.npc.model.NpcRecord;
 import ru.raskolnpc.npc.model.NpcType;
+import ru.raskolnpc.npc.resident.model.ResidentBehaviorData;
+import ru.raskolnpc.npc.resident.model.ResidentProfile;
 import ru.raskolnpc.npc.registry.NpcRegistry;
 import ru.raskolnpc.storage.ResidentProfileRepository;
 import ru.raskolnpc.storage.ResidentScheduleRepository;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class ResidentBehaviorServiceTest {
+    @Test
+    void ignoresStartupLoadThatCompletesAfterServiceWasStopped() {
+        Plugin plugin = mock(Plugin.class);
+        when(plugin.isEnabled()).thenReturn(true);
+        ResidentScheduleRepository schedules = mock(ResidentScheduleRepository.class);
+        ResidentProfileRepository profiles = mock(ResidentProfileRepository.class);
+        CompletableFuture<List<ResidentBehaviorData>> behaviorLoad = new CompletableFuture<>();
+        CompletableFuture<List<ResidentProfile>> profileLoad = new CompletableFuture<>();
+        when(schedules.findAllBehaviorData()).thenReturn(behaviorLoad);
+        when(profiles.findAll()).thenReturn(profileLoad);
+
+        ResidentBehaviorService service = new ResidentBehaviorService(
+                plugin, new NpcRegistry(), mock(NpcEntityManager.class), schedules, profiles,
+                8, 10L, 0.8);
+        CompletableFuture<Void> started = service.start();
+
+        service.stop();
+        behaviorLoad.complete(List.of());
+        profileLoad.complete(List.of());
+
+        assertTrue(started.isCompletedExceptionally(),
+                "A startup invalidated by stop must not report successful initialization.");
+        assertEquals(0, service.cachedResidentCount(),
+                "A stale startup callback must not repopulate the stopped service cache.");
+    }
+
     @Test
     void startsNeedsProcessingOnFirstTickAndOnlyStartsAgainAtDayBoundary() {
         ResidentBehaviorService service = newService(new NpcRegistry());
