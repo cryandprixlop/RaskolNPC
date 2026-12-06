@@ -1,5 +1,6 @@
 package ru.raskolnpc.npc.lifecycle;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
@@ -12,6 +13,8 @@ import ru.raskolnpc.guard.GuardEquipmentPersistenceService;
 import ru.raskolnpc.storage.GuardEquipmentRepository;
 import org.bukkit.Material;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitScheduler;
+import org.mockito.MockedStatic;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -478,6 +481,71 @@ class NpcRecoveryServiceTest {
                 "The original death drop must be restored exactly once.");
         verifyNoInteractions(equipmentRepository);
         verify(chunkTicketAccess, times(1)).add(any(org.bukkit.Chunk.class), eq(plugin));
+        verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
+    }
+
+    @Test
+    void keepsDeathDropsForShutdownFallbackWhenPaperRejectsRestorationTask() {
+        world.loadChunk(0, 0);
+        Location deathLocation = new Location(world, 6.5, 70, 6.5);
+        NpcRecord guard = recordAt(deathLocation);
+        LivingEntity deadGuard = trackedGuard(guard);
+
+        GuardEquipmentRepository equipmentRepository = mock(GuardEquipmentRepository.class);
+        when(equipmentRepository.save(eq(guard.id()), any(byte[].class)))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new IllegalStateException("simulated SQLite write failure")));
+        recovery.setGuardEquipmentPersistenceService(
+                new GuardEquipmentPersistenceService(plugin, registry, entities, equipmentRepository));
+
+        java.util.List<java.util.logging.LogRecord> logRecords = new java.util.ArrayList<>();
+        java.util.logging.Handler logHandler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                logRecords.add(record);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        plugin.getLogger().addHandler(logHandler);
+
+        BukkitScheduler scheduler = mock(BukkitScheduler.class);
+        doThrow(new IllegalStateException("simulated scheduler rejection"))
+                .when(scheduler).runTask(eq(plugin), any(Runnable.class));
+        EntityDeathEvent event = deathEvent(deadGuard);
+
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
+            bukkit.when(Bukkit::getScheduler).thenReturn(scheduler);
+
+            recovery.onEntityDeath(event);
+
+            verify(scheduler).runTask(eq(plugin), any(Runnable.class));
+            assertTrue(event.getDrops().isEmpty(),
+                    "Drops stay captured while their restoration task is rejected.");
+            verify(chunkTicketAccess, never()).remove(any(org.bukkit.Chunk.class), eq(plugin));
+        } finally {
+            plugin.getLogger().removeHandler(logHandler);
+        }
+
+        assertTrue(logRecords.stream().anyMatch(record ->
+                        record.getMessage().contains("Could not schedule death-drop restoration")
+                                && record.getMessage().contains("shutdown fallback")),
+                "Scheduler rejection must be logged with the shutdown fallback explanation.");
+
+        recovery.shutdown();
+
+        assertTrue(world.getEntities().stream()
+                        .filter(org.bukkit.entity.Item.class::isInstance)
+                        .map(org.bukkit.entity.Item.class::cast)
+                        .anyMatch(item -> item.getItemStack().getType() == Material.IRON_SWORD),
+                "Shutdown must restore the captured original drops after scheduler rejection.");
         verify(chunkTicketAccess, times(1)).remove(any(org.bukkit.Chunk.class), eq(plugin));
     }
 
