@@ -112,6 +112,23 @@ public final class NpcCommandService {
         return roster.findVisible(player, id);
     }
 
+
+    /** Accepts a legacy UUID or a registered four-digit public NPC ID. */
+    public Optional<NpcId> resolveNpcId(String input) {
+        if (input == null || input.isBlank()) return Optional.empty();
+        try {
+            NpcId uuid = NpcId.fromString(input);
+            return registry.get(uuid).map(NpcRecord::id).or(() -> Optional.of(uuid));
+        } catch (IllegalArgumentException ignored) {
+            if (!input.matches("[0-9]{4}")) return Optional.empty();
+            try {
+                return registry.getByPublicId(Integer.parseInt(input)).map(NpcRecord::id);
+            } catch (NumberFormatException invalid) {
+                return Optional.empty();
+            }
+        }
+    }
+
     public boolean isTownyIntegrationEnabled() {
         return townyResidents != null;
     }
