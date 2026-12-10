@@ -27,7 +27,23 @@ public final class PaperNpcEntityProvider implements NpcEntityProvider {
 
         org.bukkit.entity.EntityType entityType =
                 NpcEntityType.forNpcType(record.type()).entityType();
-        Entity entity = location.getWorld().spawnEntity(location, entityType, false);
+        final Entity entity;
+        try {
+            entity = location.getWorld().spawnEntity(location, entityType, false);
+        } catch (RuntimeException spawnError) {
+            String details = "Paper rejected NPC entity spawn: npc=" + record.id()
+                    + ", npcType=" + record.type()
+                    + ", entityType=" + entityType
+                    + ", world=" + location.getWorld().getName()
+                    + ", position=" + location.getBlockX() + ","
+                    + location.getBlockY() + "," + location.getBlockZ()
+                    + ", chunk=" + (location.getBlockX() >> 4) + ","
+                    + (location.getBlockZ() >> 4)
+                    + ", cause=" + spawnError.getClass().getName()
+                    + ": " + spawnError.getMessage();
+            plugin.getLogger().log(java.util.logging.Level.SEVERE, details, spawnError);
+            throw new NpcEntityException(details, spawnError);
+        }
         if (entity == null || !entity.isValid()) {
             String details = "NPC spawn returned no live entity: npc=" + record.id()
                     + ", type=" + entityType
