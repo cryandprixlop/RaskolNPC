@@ -18,7 +18,7 @@ Run this plan on a disposable staging server with backups. Do not run payment sc
 ## 1. Startup, persistence and shutdown
 
 - Start with Towny, SiegeWar and WorldGuard enabled; confirm RaskolNPC reports successful data/entity recovery.
-- Restart with a mix of guards and residents; verify each NPC UUID is restored once and no duplicate entity is created.
+- Restart with a mix of guards and residents; verify each NPC UUID is restored once and no duplicate entity is created; confirm its four-digit public ID is unchanged.
 - Stop/restart while NPC chunks are unloaded; confirm recovery does not force-load those chunks.
 - Disable RaskolNPC cleanly; confirm shared scheduler tasks are cancelled and SQLite closes without outstanding writes.
 
@@ -32,13 +32,23 @@ Run this plan on a disposable staging server with backups. Do not run payment sc
 
 ## 2. Resident runtime roster
 
-- Start with zero residents and create one resident after startup. Stand at two safe, loaded locations and run `/raskolnpc resident setpoint <UUID> HOME` and `/raskolnpc resident setpoint <UUID> WORK`.
-- For a movement-only check that does not invoke work production, add one all-day `ERRAND → WORK` schedule entry for each day (MONDAY through SUNDAY) with `/raskolnpc resident schedule add <UUID> <DAY> 00:00 24:00 ERRAND WORK`; confirm with `/raskolnpc resident schedule list <UUID>`.
+- Start with zero residents and create one resident after startup. Stand at two safe, loaded locations and run `/raskolnpc resident setpoint <ID> HOME` and `/raskolnpc resident setpoint <ID> WORK` (the ID is the four-digit public NPC ID).
+- For a movement-only check that does not invoke work production, add one all-day `ERRAND → WORK` schedule entry for each day (MONDAY through SUNDAY) with `/raskolnpc resident schedule add <ID> <DAY> 00:00 24:00 ERRAND WORK`; confirm with `/raskolnpc resident schedule list <ID>`.
 - Schedule weekday and time are based on the resident's own Minecraft world age/time, not real-world weekdays or wall-clock time. Keep both destination chunks loaded during the observation and verify it moves without a plugin restart.
 - Create additional residents, then delete one; verify the behavior roster follows the registry and deleted residents are no longer processed.
 - Change a schedule/destination while residents are active; verify the next loaded behavior snapshot is used.
 - Put a destination in an unloaded chunk; verify no chunk is force-loaded and the resident waits until it is loaded.
-- Place a one-block obstacle in a route; verify a safe sidestep or a stationary resident, never a teleport into a solid block.
+- Place a wall or one-block obstacle in a route; verify Paper pathfinding routes around it rather than selecting a straight-line or wall-hugging route.\n- Place a closed door and a closed fence gate on the route; verify the resident opens and passes through them. Ordinary fences must be routed around, not treated as openable.\n- Observe the resident model while moving in all four directions; verify it faces its actual travel direction and does not walk sideways.\n- Verify no route step enters a solid block or hazardous block, and no unloaded chunk is force-loaded.
+
+
+## 2A. Public NPC IDs and migration
+
+- On a database containing existing NPCs, upgrade to schema version 26; verify every existing NPC receives a unique four-digit public ID without changing its internal UUID or entity binding.
+- Create several residents and guards; verify their player-facing IDs are four digits and unique.
+- Restart the server; verify public IDs remain unchanged.
+- Use the four-digit ID with resident schedule, destination, quest, guard info, guard order, and delete commands.
+- Verify legacy UUID command arguments remain accepted for existing NPCs.
+- Delete one NPC and create another; verify the new ID is unique among active NPCs and does not alter payment-journal UUID references.
 
 ## 3. Resident professions and Towny authorization
 
