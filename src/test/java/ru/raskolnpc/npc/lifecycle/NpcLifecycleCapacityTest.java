@@ -9,6 +9,9 @@ import ru.raskolnpc.storage.NpcRepository;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,11 +25,17 @@ class NpcLifecycleCapacityTest {
         NpcRepository repository = mock(NpcRepository.class);
         NpcRegistry registry = new NpcRegistry();
         List<CompletableFuture<Void>> inserts = new ArrayList<>();
+        Map<ru.raskolnpc.npc.model.NpcId, NpcRecord> persisted = new ConcurrentHashMap<>();
         when(repository.insert(any(NpcRecord.class))).thenAnswer(invocation -> {
+            NpcRecord record = invocation.getArgument(0);
+            persisted.put(record.id(), record);
             CompletableFuture<Void> insert = new CompletableFuture<>();
             inserts.add(insert);
             return insert;
         });
+        when(repository.findById(any())).thenAnswer(invocation ->
+                CompletableFuture.completedFuture(Optional.ofNullable(
+                        persisted.get(invocation.getArgument(0)))));
         NpcLifecycleService lifecycle = lifecycle(repository, registry, 150);
 
         List<CompletableFuture<NpcRecord>> creations = new ArrayList<>();
@@ -50,9 +59,16 @@ class NpcLifecycleCapacityTest {
         NpcRepository repository = mock(NpcRepository.class);
         NpcRegistry registry = new NpcRegistry();
         CompletableFuture<Void> failedInsert = new CompletableFuture<>();
-        when(repository.insert(any(NpcRecord.class)))
-                .thenReturn(failedInsert)
-                .thenReturn(CompletableFuture.completedFuture(null));
+        Map<ru.raskolnpc.npc.model.NpcId, NpcRecord> persisted = new ConcurrentHashMap<>();
+        when(repository.insert(any(NpcRecord.class))).thenAnswer(invocation -> {
+            NpcRecord record = invocation.getArgument(0);
+            persisted.put(record.id(), record);
+            if (persisted.size() == 1) return failedInsert;
+            return CompletableFuture.completedFuture(null);
+        });
+        when(repository.findById(any())).thenAnswer(invocation ->
+                CompletableFuture.completedFuture(Optional.ofNullable(
+                        persisted.get(invocation.getArgument(0)))));
         NpcLifecycleService lifecycle = lifecycle(repository, registry, 1);
 
         CompletableFuture<NpcRecord> failed = lifecycle.create(NpcType.RESIDENT,

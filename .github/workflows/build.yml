@@ -1,5 +1,9 @@
 name: Build
 
+concurrency:
+  group: raskolnpc-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
@@ -14,6 +18,7 @@ jobs:
   build:
     name: Compile and package
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -27,7 +32,25 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: 'current'
+          gradle-version: '9.9.2'
 
       - name: Build plugin
-        run: gradle build --no-daemon
+        timeout-minutes: 25
+        run: gradle build --no-daemon --console=plain --stacktrace --info
+
+      - name: Upload JUnit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RaskolNPC-test-reports-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/test-results/test/*.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload plugin JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: RaskolNPC-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 14

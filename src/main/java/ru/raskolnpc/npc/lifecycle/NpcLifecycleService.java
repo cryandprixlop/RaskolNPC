@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class NpcLifecycleService {
     private static final String RENT_DELETION_BLOCK_PREFIX =
             "Cannot delete guard while rent payment requires reconciliation: ";
+    private static final String TRADE_DELETION_BLOCK_PREFIX =
+            "Cannot delete resident while a trade requires reconciliation: ";
 
     private final NpcRepository repository;
     private final NpcRegistry registry;
@@ -80,12 +82,15 @@ public final class NpcLifecycleService {
         }
 
         CompletableFuture<NpcRecord> operation = repository.insert(record)
-                .thenApply(ignored -> {
-                    if (!registry.register(record)) {
+                .thenCompose(ignored -> repository.findById(record.id()))
+                .thenApply(saved -> {
+                    NpcRecord persisted = saved.orElseThrow(() ->
+                            new NpcLifecycleException("Created NPC could not be reloaded from storage."));
+                    if (!registry.register(persisted)) {
                         throw new NpcLifecycleException(
-                                "Generated NPC identifier is already registered: " + record.id());
+                                "Generated NPC identifier is already registered: " + persisted.id());
                     }
-                    return record;
+                    return persisted;
                 });
         return operation.whenComplete((ignored, error) -> releaseCreationSlot());
     }
@@ -156,6 +161,11 @@ public final class NpcLifecycleService {
                     throw new CompletionException(new NpcLifecycleException(
                             blocked.getMessage(), blocked));
                 }
+                SQLException blockedTrade = findBlockedTradeDeletion(error);
+                if (blockedTrade != null) {
+                    throw new CompletionException(new NpcLifecycleException(
+                            blockedTrade.getMessage(), blockedTrade));
+                }
                 throw new CompletionException(unwrap(error));
             }
             if (deleted) registry.unregister(id);
@@ -169,6 +179,19 @@ public final class NpcLifecycleService {
             if (current instanceof SQLException sqlException
                     && sqlException.getMessage() != null
                     && sqlException.getMessage().startsWith(RENT_DELETION_BLOCK_PREFIX)) {
+                return sqlException;
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    private static SQLException findBlockedTradeDeletion(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof SQLException sqlException
+                    && sqlException.getMessage() != null
+                    && sqlException.getMessage().startsWith(TRADE_DELETION_BLOCK_PREFIX)) {
                 return sqlException;
             }
             current = current.getCause();
