@@ -1153,13 +1153,27 @@ public final class DatabaseMigrations {
     }
 
 
+
+    private static boolean hasColumn(Connection connection, String table, String column)
+            throws SQLException {
+        try (var statement = connection.createStatement();
+             var result = statement.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (result.next()) {
+                if (column.equalsIgnoreCase(result.getString("name"))) return true;
+            }
+            return false;
+        }
+    }
+
     /** Adds stable four-digit public IDs while retaining UUIDs as internal primary keys. */
     private static void applyNpcPublicIdSchema(Connection connection) throws SQLException {
         boolean previousAutoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
         Throwable failure = null;
         try (Statement statement = connection.createStatement()) {
-            statement.execute("ALTER TABLE npcs ADD COLUMN public_id INTEGER");
+            if (!hasColumn(connection, "npcs", "public_id")) {
+                statement.execute("ALTER TABLE npcs ADD COLUMN public_id INTEGER");
+            }
             try (var select = connection.prepareStatement(
                     "SELECT id FROM npcs ORDER BY created_at, id");
                  var rows = select.executeQuery();
