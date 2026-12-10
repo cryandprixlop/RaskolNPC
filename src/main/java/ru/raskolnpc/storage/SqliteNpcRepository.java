@@ -32,6 +32,16 @@ public final class SqliteNpcRepository implements NpcRepository {
     @Override
     public CompletableFuture<Void> insert(NpcRecord record) {
         return database.transaction(connection -> {
+            // Acquire SQLite's write lock before searching for a free number.
+            // This serializes concurrent NPC creation across database workers.
+            try (var lock = connection.prepareStatement("""
+                    UPDATE npc_public_id_allocator
+                    SET lock_version = lock_version + 1 WHERE id = 1
+                    """)) {
+                if (lock.executeUpdate() != 1) {
+                    throw new SQLException("NPC public ID allocator is not initialized.");
+                }
+            }
             int publicId;
             try (var allocate = connection.prepareStatement("""
                     WITH RECURSIVE ids(value) AS (
