@@ -9,13 +9,13 @@ RaskolNPC is a Paper plugin for persistent NPC systems in a Minecraft RPG server
 - Persistent resident profiles with all 10 professions and personality traits.
 - Weekly schedules with HOME, WORK, MARKET, and COMMUNITY destinations.
 - One shared, batched behavior scheduler; no per-NPC repeating tasks.
-- Collision-checked movement with small obstacle sidesteps; unloaded chunks are never force-loaded.
+- Resident navigation uses Paper's native path calculation with a bounded safe fallback, correct facing direction, and support for opening doors and fence gates; unloaded chunks are never force-loaded.
 - Daily needs progression for hunger, energy, rest, social need, and mood.
 - Profile-, profession-, trait-, and reputation-aware YAML dialogue.
 - Repeatable resource-delivery quests with persistent assignments and reputation.
 - Idempotent submission handling, restart recovery, and administrator review for ambiguous submissions.
 - Town business stock shared by profession, stock-based quest demand, atomic resource deposits/withdrawals, and configurable daily stock consumption.
-- Administrative tools for reputation, active quests, review queue resolution, and business stock inspection.
+- Persistent four-digit public NPC IDs (1000–9999) for player-facing commands and lists; internal UUIDs remain unchanged for storage, entity tags, and recovery. Legacy UUID command arguments remain accepted.\n- Administrative tools for reputation, active quests, review queue resolution, and business stock inspection.
 - Kingdom guard rosters, Towny general appointments, durable guard orders, patrol waypoints, escort, defend, return-to-post movement, deterministic wedge formations, and coordinated squad focus-target combat backed by an in-memory squad-membership snapshot.
 
 The current YAML catalog contains sample delivery tasks for all 10 professions. Currency rewards are intentionally not enabled: resource deliveries award reputation and contribute goods to business stock. A player-money trade provider has not yet been selected.
@@ -28,7 +28,7 @@ The current YAML catalog contains sample delivery tasks for all 10 professions. 
 - Companion limit: **3 per player** (companion gameplay remains a separate milestone).
 - Paper API: **26.2**.
 - Java: **25**.
-- Storage: SQLite with versioned schema migrations.
+- Storage: SQLite with versioned schema migrations (current schema version 26).
 
 ## Optional integrations
 
