@@ -90,12 +90,13 @@ class ResidentMovementControllerNativePathTest {
 
     private static World safeWorld() {
         World world = mock(World.class);
+        Block passable = passableBlock();
+        Block floor = solidFloor();
         when(world.getUID()).thenReturn(UUID.randomUUID());
         when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
-        when(world.getBlockAt(any(Location.class))).thenReturn(passableBlock());
+        when(world.getBlockAt(any(Location.class))).thenReturn(passable);
         when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(invocation ->
-                invocation.getArgument(1, Integer.class) == 63
-                        ? solidFloor() : passableBlock());
+                invocation.getArgument(1, Integer.class) == 63 ? floor : passable);
         return world;
     }
 
