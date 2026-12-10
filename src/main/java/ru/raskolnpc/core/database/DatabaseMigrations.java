@@ -1174,18 +1174,34 @@ public final class DatabaseMigrations {
             if (!hasColumn(connection, "npcs", "public_id")) {
                 statement.execute("ALTER TABLE npcs ADD COLUMN public_id INTEGER");
             }
+            java.util.List<String> unassigned = new java.util.ArrayList<>();
             try (var select = connection.prepareStatement(
-                    "SELECT id FROM npcs ORDER BY created_at, id");
-                 var rows = select.executeQuery();
-                 var update = connection.prepareStatement(
-                    "UPDATE npcs SET public_id = ? WHERE id = ?")) {
-                int nextId = 1000;
-                while (rows.next()) {
-                    if (nextId > 9999) {
-                        throw new SQLException("Cannot assign four-digit NPC IDs: more than 9000 NPC records exist.");
+                    "SELECT id FROM npcs WHERE public_id IS NULL ORDER BY created_at, id");
+                 var rows = select.executeQuery()) {
+                while (rows.next()) unassigned.add(rows.getString("id"));
+            }
+            for (String npcId : unassigned) {
+                int nextId;
+                try (var allocate = connection.prepareStatement("""
+                        WITH RECURSIVE ids(value) AS (
+                            SELECT 1000
+                            UNION ALL
+                            SELECT value + 1 FROM ids WHERE value < 9999
+                        )
+                        SELECT value FROM ids
+                        WHERE NOT EXISTS (SELECT 1 FROM npcs WHERE public_id = value)
+                        ORDER BY value LIMIT 1
+                        """);
+                     var result = allocate.executeQuery()) {
+                    if (!result.next()) {
+                        throw new SQLException("Cannot assign four-digit NPC IDs: all 9000 values are in use.");
                     }
-                    update.setInt(1, nextId++);
-                    update.setString(2, rows.getString("id"));
+                    nextId = result.getInt(1);
+                }
+                try (var update = connection.prepareStatement(
+                        "UPDATE npcs SET public_id = ? WHERE id = ? AND public_id IS NULL")) {
+                    update.setInt(1, nextId);
+                    update.setString(2, npcId);
                     if (update.executeUpdate() != 1) {
                         throw new SQLException("Could not assign a public NPC ID during migration.");
                     }
