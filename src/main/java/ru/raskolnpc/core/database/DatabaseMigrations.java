@@ -1176,7 +1176,7 @@ public final class DatabaseMigrations {
             }
             java.util.List<String> unassigned = new java.util.ArrayList<>();
             try (var select = connection.prepareStatement(
-                    "SELECT id FROM npcs WHERE public_id IS NULL ORDER BY created_at, id");
+                    "SELECT id FROM npcs WHERE public_id IS NULL ORDER BY id");
                  var rows = select.executeQuery()) {
                 while (rows.next()) unassigned.add(rows.getString("id"));
             }
