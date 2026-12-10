@@ -57,6 +57,31 @@ class PaperNpcEntityProviderTest {
     }
 
     @Test
+    void reportsPaperSpawnRejectionWithNpcAndWorldCoordinates() {
+        NpcRecord record = NpcRecord.create(NpcType.GUARD, "Mira", null, null, null, null);
+        Location location = new Location(world, 35, 72, -19);
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        when(plugin.getLogger()).thenReturn(logger);
+        when(world.getName()).thenReturn("kingdom");
+        when(world.spawnEntity(location, EntityType.IRON_GOLEM, false))
+                .thenThrow(new IllegalArgumentException("spawn cancelled"));
+
+        NpcEntityException error = assertThrows(NpcEntityException.class,
+                () -> provider.spawn(record, location));
+
+        assertTrue(error.getMessage().contains("Paper rejected NPC entity spawn"));
+        assertTrue(error.getMessage().contains("npcType=GUARD"));
+        assertTrue(error.getMessage().contains("entityType=IRON_GOLEM"));
+        assertTrue(error.getMessage().contains("world=kingdom"));
+        assertTrue(error.getMessage().contains("position=35,72,-19"));
+        assertTrue(error.getMessage().contains("chunk=2,-2"));
+        assertInstanceOf(IllegalArgumentException.class, error.getCause());
+        verify(logger).log(eq(java.util.logging.Level.SEVERE), contains("Paper rejected NPC entity spawn"),
+                any(Throwable.class));
+        verifyNoInteractions(tagger);
+    }
+
+    @Test
     void rejectsLocationWithoutWorld() {
         NpcRecord record = NpcRecord.create(NpcType.RESIDENT, "Mira", null, null, null, null);
         assertThrows(NpcEntityException.class,
