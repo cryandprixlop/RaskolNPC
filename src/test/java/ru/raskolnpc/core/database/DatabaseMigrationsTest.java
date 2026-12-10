@@ -36,6 +36,8 @@ class DatabaseMigrationsTest {
             assertTableExists(connection, "guard_conditions");
             assertTableExists(connection, "guard_equipment");
             assertTableExists(connection, "resident_needs_days");
+            assertTableExists(connection, "npc_public_id_allocator");
+            assertColumnExists(connection, "npcs", "public_id");
             assertColumnExists(connection, "guard_conditions", "injury_severity");
             assertColumnExists(connection, "guard_conditions", "last_injury_recovery_at");
             assertColumnExists(connection, "resident_skills", "experience");
@@ -74,10 +76,11 @@ class DatabaseMigrationsTest {
             assertTableExists(connection, "guard_equipment");
             try (var statement = connection.createStatement();
                  var result = statement.executeQuery(
-                         "SELECT type, name FROM npcs WHERE id = 'guard-equipment-migration'")) {
+                         "SELECT type, name, public_id FROM npcs WHERE id = 'guard-equipment-migration'")) {
                 assertTrue(result.next());
                 assertEquals("GUARD", result.getString("type"));
                 assertEquals("Sentinel", result.getString("name"));
+                assertEquals(1000, result.getInt("public_id"));
             }
             try (var statement = connection.createStatement();
                  var result = statement.executeQuery("PRAGMA foreign_key_list(guard_equipment)")) {
