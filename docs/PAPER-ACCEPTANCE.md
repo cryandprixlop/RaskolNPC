@@ -38,7 +38,10 @@ Run this plan on a disposable staging server with backups. Do not run payment sc
 - Create additional residents, then delete one; verify the behavior roster follows the registry and deleted residents are no longer processed.
 - Change a schedule/destination while residents are active; verify the next loaded behavior snapshot is used.
 - Put a destination in an unloaded chunk; verify no chunk is force-loaded and the resident waits until it is loaded.
-- Place a wall or one-block obstacle in a route; verify Paper pathfinding routes around it rather than selecting a straight-line or wall-hugging route.\n- Place a closed door and a closed fence gate on the route; verify the resident opens and passes through them. Ordinary fences must be routed around, not treated as openable.\n- Observe the resident model while moving in all four directions; verify it faces its actual travel direction and does not walk sideways.\n- Verify no route step enters a solid block or hazardous block, and no unloaded chunk is force-loaded.
+- Place a wall or one-block obstacle in a route; verify Paper pathfinding routes around it rather than selecting a straight-line or wall-hugging route.
+- Place a closed door and a closed fence gate on the route; verify the resident opens and passes through them. Ordinary fences must be routed around, not treated as openable.
+- Observe the resident model while moving in all four directions; verify it faces its actual travel direction and does not walk sideways.
+- Verify no route step enters a solid block or hazardous block, and no unloaded chunk is force-loaded.
 
 
 ## 2A. Public NPC IDs and migration
