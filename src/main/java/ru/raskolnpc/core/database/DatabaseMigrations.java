@@ -5,7 +5,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 public final class DatabaseMigrations {
-    private static final int CURRENT_SCHEMA_VERSION = 25;
+    private static final int CURRENT_SCHEMA_VERSION = 26;
 
     private DatabaseMigrations() {
     }
@@ -53,6 +53,7 @@ public final class DatabaseMigrations {
         if (!isApplied(connection, 23)) applyResidentProfessionRequestSchema(connection);
         if (!isApplied(connection, 24)) applyGuardEquipmentSchema(connection);
         if (!isApplied(connection, 25)) applyResidentNeedsDaySchema(connection);
+        if (!isApplied(connection, 26)) applyNpcPublicIdSchema(connection);
     }
 
     private static void validateMigrationHistory(Connection connection, int installedVersion)
@@ -1136,6 +1137,48 @@ public final class DatabaseMigrations {
                     )
                     """);
             statement.execute("INSERT INTO schema_migrations(version) VALUES (25)");
+            connection.commit();
+        } catch (SQLException | RuntimeException | Error exception) {
+            failure = exception;
+            try { connection.rollback(); }
+            catch (SQLException rollbackException) { exception.addSuppressed(rollbackException); }
+            throw exception;
+        } finally {
+            try { connection.setAutoCommit(previousAutoCommit); }
+            catch (SQLException restoreException) {
+                if (failure != null) failure.addSuppressed(restoreException);
+                else throw restoreException;
+            }
+        }
+    }
+
+
+    /** Adds stable four-digit public IDs while retaining UUIDs as internal primary keys. */
+    private static void applyNpcPublicIdSchema(Connection connection) throws SQLException {
+        boolean previousAutoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        Throwable failure = null;
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE npcs ADD COLUMN public_id INTEGER");
+            try (var select = connection.prepareStatement(
+                    "SELECT id FROM npcs ORDER BY created_at, id");
+                 var rows = select.executeQuery();
+                 var update = connection.prepareStatement(
+                    "UPDATE npcs SET public_id = ? WHERE id = ?")) {
+                int nextId = 1000;
+                while (rows.next()) {
+                    if (nextId > 9999) {
+                        throw new SQLException("Cannot assign four-digit NPC IDs: more than 9000 NPC records exist.");
+                    }
+                    update.setInt(1, nextId++);
+                    update.setString(2, rows.getString("id"));
+                    if (update.executeUpdate() != 1) {
+                        throw new SQLException("Could not assign a public NPC ID during migration.");
+                    }
+                }
+            }
+            statement.execute("CREATE UNIQUE INDEX idx_npcs_public_id ON npcs(public_id)");
+            statement.execute("INSERT INTO schema_migrations(version) VALUES (26)");
             connection.commit();
         } catch (SQLException | RuntimeException | Error exception) {
             failure = exception;
