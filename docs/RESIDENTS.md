@@ -8,7 +8,7 @@ This guide documents the resident systems currently implemented in the developme
 - The default limit is 15 residents per Town. The global NPC cap is configured separately and defaults to 150.
 - Resident schedules are weekly. An entry contains a day, start/end time, activity, and destination type.
 - When no schedule entry is active, a resident selects HOME.
-- One shared scheduler processes a bounded batch of residents. Movement uses short, collision-checked steps and does not load chunks.
+- One shared scheduler processes a bounded batch of residents. Movement follows Paper's native path calculation with a bounded safe fallback, correct facing direction, and support for opening doors and fence gates. Ordinary fences are routed around. Unloaded chunks are never force-loaded.
 - Needs are advanced once per in-game day in batches. They are persisted with the resident profile.
 
 ## Commands
@@ -19,9 +19,9 @@ All commands use `/raskolnpc` (alias: `/rnpc`).
 
 | Command | Description |
 |---|---|
-| `resident quest accept <residentUUID> <questID>` | Accept a delivery quest |
-| `resident quest submit <residentUUID> <questID>` | Deliver the required items |
-| `resident quest abandon <residentUUID> <questID>` | Cancel an accepted quest before starting a submission |
+| `resident quest accept <residentID> <questID>` | Accept a delivery quest |
+| `resident quest submit <residentID> <questID>` | Deliver the required items |
+| `resident quest abandon <residentID> <questID>` | Cancel an accepted quest before starting a submission |
 | `resident quest reputation` | View your reputation |
 | `resident quest active` | View your active resident quests |
 
@@ -36,13 +36,13 @@ Requires `raskolnpc.admin`.
 | `resident quest reputation <playerUUID>` | View a player's reputation |
 | `resident quest active <playerUUID>` | View a player's active quests |
 | `resident quest review` | List up to 25 submissions requiring review |
-| `resident quest resolve <playerUUID> <residentUUID> <questID> complete` | Confirm delivery, complete the quest, and credit its saved reward once |
-| `resident quest resolve <playerUUID> <residentUUID> <questID> retry` | Clear the uncertain reservation without a reward so the player can retry |
-| `resident stock <residentUUID>` | Inspect the resident business stock and current delivery demand |
-| `resident schedule list <residentUUID>` | View the weekly schedule |
-| `resident schedule add <residentUUID> <day> <start> <end> <activity> <destination>` | Add a schedule entry |
-| `resident setpoint <residentUUID> <HOME|WORK|MARKET|COMMUNITY> [label]` | Save the player's current location as a destination |
-| `resident delpoint <residentUUID> <HOME|WORK|MARKET|COMMUNITY>` | Delete a destination |
+| `resident quest resolve <playerUUID> <residentID> <questID> complete` | Confirm delivery, complete the quest, and credit its saved reward once |
+| `resident quest resolve <playerUUID> <residentID> <questID> retry` | Clear the uncertain reservation without a reward so the player can retry |
+| `resident stock <residentID>` | Inspect the resident business stock and current delivery demand |
+| `resident schedule list <residentID>` | View the weekly schedule |
+| `resident schedule add <residentID> <day> <start> <end> <activity> <destination>` | Add a schedule entry |
+| `resident setpoint <residentID> <HOME|WORK|MARKET|COMMUNITY> [label]` | Save the player's current location as a destination |
+| `resident delpoint <residentID> <HOME|WORK|MARKET|COMMUNITY>` | Delete a destination |
 | `resident reload-dialogues` | Reload dialogue YAML after validation |
 
 Schedule days accept English day names and the supported Russian abbreviations. Times use `HH:mm`. Activities are `SLEEP`, `WORK`, `EAT`, `SOCIALIZE`, `LEISURE`, `REST`, and `ERRAND`.
@@ -53,25 +53,25 @@ A `complete` review resolution uses the reward and stock snapshot captured when 
 
 Movement is opt-in through saved destinations and a weekly schedule. A newly created resident with no configured destination has nowhere to walk to; this is expected.
 
-For a simple movement check, replace `<UUID>` with the resident UUID:
+For a simple movement check, replace `<ID>` with the resident UUID:
 
 1. Stand at the intended home location and save it:
-   `/raskolnpc resident setpoint <UUID> HOME`
+   `/raskolnpc resident setpoint <ID> HOME`
 2. Stand at the intended work location and save it:
-   `/raskolnpc resident setpoint <UUID> WORK`
+   `/raskolnpc resident setpoint <ID> WORK`
 3. Add an all-day movement entry for each in-game weekday. Using `ERRAND` avoids triggering the scheduled work-production action while still directing the resident to the WORK point:
 
 ```text
-/raskolnpc resident schedule add <UUID> MONDAY 00:00 24:00 ERRAND WORK
-/raskolnpc resident schedule add <UUID> TUESDAY 00:00 24:00 ERRAND WORK
-/raskolnpc resident schedule add <UUID> WEDNESDAY 00:00 24:00 ERRAND WORK
-/raskolnpc resident schedule add <UUID> THURSDAY 00:00 24:00 ERRAND WORK
-/raskolnpc resident schedule add <UUID> FRIDAY 00:00 24:00 ERRAND WORK
-/raskolnpc resident schedule add <UUID> SATURDAY 00:00 24:00 ERRAND WORK
-/raskolnpc resident schedule add <UUID> SUNDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <ID> MONDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <ID> TUESDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <ID> WEDNESDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <ID> THURSDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <ID> FRIDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <ID> SATURDAY 00:00 24:00 ERRAND WORK
+/raskolnpc resident schedule add <ID> SUNDAY 00:00 24:00 ERRAND WORK
 ```
 
-4. Confirm the entries with `/raskolnpc resident schedule list <UUID>`.
+4. Confirm the entries with `/raskolnpc resident schedule list <ID>`.
 5. Keep the resident and both destination chunks loaded while observing movement. The resident moves in bounded steps; it does not teleport or force-load chunks.
 
 Schedule day and time are derived from the resident's own Minecraft world: the world age advances the seven-day cycle (day zero is Monday), and the world's time-of-day is mapped to the displayed `HH:mm` interval. These are not real-world weekdays or wall-clock time. When no entry is active, the resident returns toward HOME. To test a normal routine later, replace the all-day entries with narrower intervals and add other activities/destinations.
@@ -114,7 +114,7 @@ No currency is awarded by resident quests. A player-facing money economy or mark
 
 ## Blacksmith interaction
 
-When a resident's profession is `BLACKSMITH`, the conversation offers repair actions for up to five loaded guards within six blocks that currently have damaged equipment. Selecting an action invokes the standard `/raskolnpc guard repair <UUID>` workflow; kingdom authorization, distance, supported item recipes, and the player's material inventory are validated again by the repair service. Guards with no damaged equipment are not offered. The blacksmith interaction does not bypass guard permissions or provide free repairs.
+When a resident's profession is `BLACKSMITH`, the conversation offers repair actions for up to five loaded guards within six blocks that currently have damaged equipment. Selecting an action invokes the standard `/raskolnpc guard repair <ID>` workflow; kingdom authorization, distance, supported item recipes, and the player's material inventory are validated again by the repair service. Guards with no damaged equipment are not offered. The blacksmith interaction does not bypass guard permissions or provide free repairs.
 
 ## Dialogue configuration
 
@@ -129,7 +129,7 @@ Invalid YAML does not replace the currently active dialogue catalog. After editi
 
 ## Persistence and recovery
 
-SQLite migrations currently cover NPC identity, resident profiles, schedules, quests, reputation, review records, reward snapshots, business stock, and the provider-neutral trade journal (schema version 25). Trade rows retain the resident's historical NPC identifier and original business/profession without a foreign key to the live resident profile, so deleting a resident does not erase transaction audit history. Resident deletion is blocked while any trade is in `STOCK_RESERVED`, `PAYMENT_PENDING`, `PAID`, `REFUND_PENDING`, or `REVIEW_REQUIRED`; terminal `DELIVERED`, `CANCELLED`, and `REFUNDED` trades remain in the audit journal after deletion. The resident quest flow is designed to prevent duplicate rewards after replay or restart. Review records should be inspected before manual resolution; `complete` means an administrator has verified that the delivery should be treated as completed.
+SQLite migrations currently cover NPC identity, resident profiles, schedules, quests, reputation, review records, reward snapshots, business stock, and the provider-neutral trade journal and persistent four-digit public NPC IDs (schema version 26). Internal UUIDs remain unchanged for entity tags, foreign references, and payment journals; four-digit IDs are used in player-facing commands, and legacy UUID arguments remain accepted. Trade rows retain the resident's historical NPC identifier and original business/profession without a foreign key to the live resident profile, so deleting a resident does not erase transaction audit history. Resident deletion is blocked while any trade is in `STOCK_RESERVED`, `PAYMENT_PENDING`, `PAID`, `REFUND_PENDING`, or `REVIEW_REQUIRED`; terminal `DELIVERED`, `CANCELLED`, and `REFUNDED` trades remain in the audit journal after deletion. The resident quest flow is designed to prevent duplicate rewards after replay or restart. Review records should be inspected before manual resolution; `complete` means an administrator has verified that the delivery should be treated as completed.
 
 ## Performance notes
 
