@@ -17,7 +17,7 @@ class DatabaseMigrationsTest {
         var file = temporaryDirectory.resolve("fresh.sqlite");
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file)) {
             DatabaseMigrations.migrate(connection);
-            assertEquals(25, schemaVersion(connection));
+            assertEquals(26, schemaVersion(connection));
             assertTableExists(connection, "npcs");
             assertTableExists(connection, "resident_profiles");
             assertTableExists(connection, "resident_schedules");
@@ -43,8 +43,8 @@ class DatabaseMigrationsTest {
             assertColumnExists(connection, "resident_trade_transactions", "profession");
 
             assertDoesNotThrow(() -> DatabaseMigrations.migrate(connection));
-            assertEquals(25, schemaVersion(connection));
-            assertEquals(25, migrationCount(connection));
+            assertEquals(26, schemaVersion(connection));
+            assertEquals(26, migrationCount(connection));
         }
     }
 
@@ -70,7 +70,7 @@ class DatabaseMigrationsTest {
             assertEquals(23, schemaVersion(connection));
             DatabaseMigrations.migrate(connection);
 
-            assertEquals(25, schemaVersion(connection));
+            assertEquals(26, schemaVersion(connection));
             assertTableExists(connection, "guard_equipment");
             try (var statement = connection.createStatement();
                  var result = statement.executeQuery(
@@ -132,8 +132,8 @@ class DatabaseMigrationsTest {
 
             DatabaseMigrations.migrate(connection);
 
-            assertEquals(25, schemaVersion(connection));
-            assertEquals(25, migrationCount(connection));
+            assertEquals(26, schemaVersion(connection));
+            assertEquals(26, migrationCount(connection));
             assertTableExists(connection, "resident_profession_requests");
             try (var statement = connection.createStatement();
                  var result = statement.executeQuery("""
@@ -238,7 +238,7 @@ class DatabaseMigrationsTest {
 
             DatabaseMigrations.migrate(connection);
 
-            assertEquals(25, schemaVersion(connection));
+            assertEquals(26, schemaVersion(connection));
             try (var statement = connection.createStatement()) {
                 try (var result = statement.executeQuery(
                         "SELECT order_type, updated_at FROM guard_orders WHERE npc_id = 'guard-1'")) {
@@ -289,7 +289,7 @@ class DatabaseMigrationsTest {
 
             DatabaseMigrations.migrate(connection);
 
-            assertEquals(25, schemaVersion(connection));
+            assertEquals(26, schemaVersion(connection));
             try (var statement = connection.createStatement();
                  var result = statement.executeQuery("""
                          SELECT business_id, profession, material, amount, quality,
@@ -367,7 +367,7 @@ class DatabaseMigrationsTest {
 
             DatabaseMigrations.migrate(connection);
 
-            assertEquals(25, schemaVersion(connection));
+            assertEquals(26, schemaVersion(connection));
             try (var statement = connection.createStatement();
                  var result = statement.executeQuery("""
                          SELECT transaction_id, business_id, profession
@@ -433,7 +433,7 @@ class DatabaseMigrationsTest {
 
             DatabaseMigrations.migrate(connection);
 
-            assertEquals(25, schemaVersion(connection));
+            assertEquals(26, schemaVersion(connection));
             try (var statement = connection.createStatement()) {
                 try (var foreignKeys = statement.executeQuery(
                         "PRAGMA foreign_key_list(resident_trade_transactions)")) {
@@ -508,7 +508,7 @@ class DatabaseMigrationsTest {
             SQLException error = assertThrows(SQLException.class,
                     () -> DatabaseMigrations.migrate(connection));
             assertTrue(error.getMessage().contains("migration history is incomplete"));
-            assertEquals(25, schemaVersion(connection));
+            assertEquals(26, schemaVersion(connection));
             assertEquals(24, migrationCount(connection));
         }
     }
