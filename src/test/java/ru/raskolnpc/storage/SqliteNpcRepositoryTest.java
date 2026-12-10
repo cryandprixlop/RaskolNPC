@@ -127,6 +127,36 @@ class SqliteNpcRepositoryTest {
         }).join();
     }
 
+
+    @Test
+    void allocatesPersistentFourDigitIdsAndReusesFreedNumbers() {
+        NpcRecord first = NpcRecord.create(NpcType.RESIDENT, "First", null,
+                "town-1", "nation-1", "{}");
+        NpcRecord second = NpcRecord.create(NpcType.GUARD, "Second", null,
+                "town-1", "nation-1", "{}");
+        repository.insert(first).join();
+        repository.insert(second).join();
+
+        NpcRecord savedFirst = repository.findById(first.id()).join().orElseThrow();
+        NpcRecord savedSecond = repository.findById(second.id()).join().orElseThrow();
+        assertEquals(1000, savedFirst.id().publicId());
+        assertEquals(1001, savedSecond.id().publicId());
+        assertEquals("1000", savedFirst.id().displayString());
+        assertEquals(first.id(), new ru.raskolnpc.npc.model.NpcId(
+                first.id().value(), savedFirst.id().publicId()));
+
+        assertTrue(repository.delete(first.id()).join());
+        NpcRecord third = NpcRecord.create(NpcType.RESIDENT, "Third", null,
+                "town-1", "nation-1", "{}");
+        repository.insert(third).join();
+        assertEquals(1000, repository.findById(third.id()).join()
+                .orElseThrow().id().publicId());
+
+        // The second identifier remains stable across another repository read.
+        assertEquals(1001, repository.findById(second.id()).join()
+                .orElseThrow().id().publicId());
+    }
+
     @Test
     void persistsSpawnLocationBeforeEntityBindingExists() {
         NpcSpawnLocation spawnLocation = new NpcSpawnLocation(
