@@ -15,7 +15,8 @@ RaskolNPC is a Paper plugin for persistent NPC systems in a Minecraft RPG server
 - Repeatable resource-delivery quests with persistent assignments and reputation.
 - Idempotent submission handling, restart recovery, and administrator review for ambiguous submissions.
 - Town business stock shared by profession, stock-based quest demand, atomic resource deposits/withdrawals, and configurable daily stock consumption.
-- Persistent four-digit public NPC IDs (1000–9999) for player-facing commands and lists; internal UUIDs remain unchanged for storage, entity tags, and recovery. Legacy UUID command arguments remain accepted.\n- Administrative tools for reputation, active quests, review queue resolution, and business stock inspection.
+- Persistent four-digit public NPC IDs (1000–9999) for player-facing commands and lists; internal UUIDs remain unchanged for storage, entity tags, and recovery. Legacy UUID command arguments remain accepted.
+- Administrative tools for reputation, active quests, review queue resolution, and business stock inspection.
 - Kingdom guard rosters, Towny general appointments, durable guard orders, patrol waypoints, escort, defend, return-to-post movement, deterministic wedge formations, and coordinated squad focus-target combat backed by an in-memory squad-membership snapshot.
 
 The current YAML catalog contains sample delivery tasks for all 10 professions. Currency rewards are intentionally not enabled: resource deliveries award reputation and contribute goods to business stock. A player-money trade provider has not yet been selected.
