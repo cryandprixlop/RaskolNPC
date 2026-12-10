@@ -555,7 +555,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             var playerId = NpcCommandParser.parseId(args[3]);
             var residentId = service.resolveNpcId(args[4]);
             if (playerId.isEmpty() || residentId.isEmpty()) {
-                messages.sendRaw(sender, "&cНекорректный UUID игрока или жителя.");
+                messages.sendRaw(sender, "&cНекорректный UUID игрока или ID жителя.");
                 return;
             }
             boolean complete;
@@ -832,7 +832,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 var squadId = parseUuid(args[3]);
                 var guardId = service.resolveNpcId(args[4]);
                 if (squadId == null || guardId.isEmpty()) {
-                    messages.sendRaw(sender, "&cНекорректный UUID отряда или стража.");
+                    messages.sendRaw(sender, "&cНекорректный UUID отряда или ID стража.");
                     return;
                 }
                 squads.add(squadId, guardId.get()).whenComplete((added, error) -> runMain(sender, () ->
