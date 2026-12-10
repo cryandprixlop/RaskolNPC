@@ -1161,7 +1161,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             }
             messages.sendRaw(sender, "&6Стража вашей нации: &f" + guards.size());
             for (NpcRecord guard : guards) {
-                messages.sendRaw(sender, "&e" + guard.name() + " &7(" + guard.id()
+                messages.sendRaw(sender, "&e" + guard.name() + " &7(#" + guard.id().displayString()
                         + ") &8— город: " + guard.townId() + ", состояние: " + guard.state());
             }
         } catch (RuntimeException exception) {
