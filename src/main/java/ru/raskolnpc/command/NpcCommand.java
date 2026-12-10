@@ -230,7 +230,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                                 "&cНе удалось создать NPC: " + rootMessage(error));
                         return;
                     }
-                    messages.sendRaw(sender, "&aЖитель создан. UUID: &f" + record.id());
+                    messages.sendRaw(sender, "&aЖитель создан. ID: &f" + record.id().displayString());
                 }));
     }
 
@@ -241,9 +241,9 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 messages.sendRaw(sender, "&cЭту команду может выполнить только игрок.");
                 return;
             }
-            var residentId = NpcCommandParser.parseId(args[2]);
+            var residentId = service.resolveNpcId(args[2]);
             if (residentId.isEmpty()) {
-                messages.sendRaw(sender, "&cНекорректный UUID жителя.");
+                messages.sendRaw(sender, "&cНекорректный ID жителя.");
                 return;
             }
             final ResidentProfession profession;
@@ -355,9 +355,9 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 messages.sendRaw(sender, "&cСистема поручений временно недоступна.");
                 return;
             }
-            var residentId = NpcCommandParser.parseId(args[3]);
+            var residentId = service.resolveNpcId(args[3]);
             if (residentId.isEmpty()) {
-                messages.sendRaw(sender, "&cНекорректный UUID жителя.");
+                messages.sendRaw(sender, "&cНекорректный ID жителя.");
                 return;
             }
             if (args[2].equalsIgnoreCase("abandon")) {
@@ -437,9 +437,9 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 messages.sendRaw(sender, "&cСистема запасов жителей временно недоступна.");
                 return;
             }
-            var residentId = NpcCommandParser.parseId(args[2]);
+            var residentId = service.resolveNpcId(args[2]);
             if (residentId.isEmpty()) {
-                messages.sendRaw(sender, "&cНекорректный UUID жителя.");
+                messages.sendRaw(sender, "&cНекорректный ID жителя.");
                 return;
             }
             quests.stockReport(residentId.get()).whenComplete((report, error) -> runMain(sender, () -> {
@@ -553,7 +553,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 && args[2].equalsIgnoreCase("resolve")) {
             if (!sender.hasPermission(PERMISSION)) { deny(sender); return; }
             var playerId = NpcCommandParser.parseId(args[3]);
-            var residentId = NpcCommandParser.parseId(args[4]);
+            var residentId = service.resolveNpcId(args[4]);
             if (playerId.isEmpty() || residentId.isEmpty()) {
                 messages.sendRaw(sender, "&cНекорректный UUID игрока или жителя.");
                 return;
@@ -611,8 +611,8 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length >= 2 && args[1].equalsIgnoreCase("schedule")) {
             if (args.length == 4 && args[2].equalsIgnoreCase("list")) {
-                var id = NpcCommandParser.parseId(args[3]);
-                if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный UUID жителя."); return; }
+                var id = service.resolveNpcId(args[3]);
+                if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный ID жителя."); return; }
                 schedules.listSchedule(id.get()).whenComplete((schedule, error) -> runMain(sender, () -> {
                     if (error != null) {
                         messages.sendRaw(sender, "&cНе удалось загрузить расписание: " + rootMessage(error)); return;
@@ -631,8 +631,8 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 return;
             }
             if (args.length == 9 && args[2].equalsIgnoreCase("add")) {
-                var id = NpcCommandParser.parseId(args[3]);
-                if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный UUID жителя."); return; }
+                var id = service.resolveNpcId(args[3]);
+                if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный ID жителя."); return; }
                 try {
                     var entry = new ResidentSchedule.Entry(
                             ResidentScheduleCommandParser.parseDay(args[4]),
@@ -646,21 +646,21 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                     }));
                 } catch (IllegalArgumentException exception) {
                     messages.sendRaw(sender, "&c" + exception.getMessage());
-                    messages.sendRaw(sender, "&eИспользование: /raskolnpc resident schedule add <UUID> <день> <начало> <конец> <занятие> <точка>");
+                    messages.sendRaw(sender, "&eИспользование: /raskolnpc resident schedule add <ID> <день> <начало> <конец> <занятие> <точка>");
                 }
                 return;
             }
-            messages.sendRaw(sender, "&eИспользование: /raskolnpc resident schedule list <UUID>");
-            messages.sendRaw(sender, "&eИспользование: /raskolnpc resident schedule add <UUID> <день> <начало> <конец> <занятие> <точка>");
+            messages.sendRaw(sender, "&eИспользование: /raskolnpc resident schedule list <ID>");
+            messages.sendRaw(sender, "&eИспользование: /raskolnpc resident schedule add <ID> <день> <начало> <конец> <занятие> <точка>");
             return;
         }
         if (args.length >= 2 && args[1].equalsIgnoreCase("setpoint")) {
             if (!(sender instanceof Player player)) { messages.sendRaw(sender, "&cУстановить точку может только игрок."); return; }
             if (args.length < 4) {
-                messages.sendRaw(sender, "&eИспользование: /raskolnpc resident setpoint <UUID> <HOME|WORK|MARKET|COMMUNITY> [название]"); return;
+                messages.sendRaw(sender, "&eИспользование: /raskolnpc resident setpoint <ID> <HOME|WORK|MARKET|COMMUNITY> [название]"); return;
             }
-            var id = NpcCommandParser.parseId(args[2]);
-            if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный UUID жителя."); return; }
+            var id = service.resolveNpcId(args[2]);
+            if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный ID жителя."); return; }
             try {
                 var type = ResidentScheduleCommandParser.parseDestinationType(args[3]);
                 var location = player.getLocation().clone();
@@ -675,8 +675,8 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (args.length == 4 && args[1].equalsIgnoreCase("delpoint")) {
-            var id = NpcCommandParser.parseId(args[2]);
-            if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный UUID жителя."); return; }
+            var id = service.resolveNpcId(args[2]);
+            if (id.isEmpty()) { messages.sendRaw(sender, "&cНекорректный ID жителя."); return; }
             try {
                 var type = ResidentScheduleCommandParser.parseDestinationType(args[3]);
                 schedules.deleteDestination(id.get(), type).whenComplete((deleted, error) -> runMain(sender, () -> {
@@ -687,7 +687,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             } catch (IllegalArgumentException exception) { messages.sendRaw(sender, "&c" + exception.getMessage()); }
             return;
         }
-        messages.sendRaw(sender, "&eИспользование: /raskolnpc resident quest accept <UUID> <ID>");
+        messages.sendRaw(sender, "&eИспользование: /raskolnpc resident quest accept <ID> <ID>");
         messages.sendRaw(sender, "&eИспользование: /raskolnpc resident quest reputation [UUID]");
         messages.sendRaw(sender, "&eИспользование: /raskolnpc resident quest active [UUID]");
         if (sender.hasPermission(PERMISSION)) {
@@ -823,7 +823,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                     return;
                 }
                 var squadId = parseUuid(args[3]);
-                var guardId = NpcCommandParser.parseId(args[4]);
+                var guardId = service.resolveNpcId(args[4]);
                 if (squadId == null || guardId.isEmpty()) {
                     messages.sendRaw(sender, "&cНекорректный UUID отряда или стража.");
                     return;
@@ -839,9 +839,9 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                     messages.sendRaw(sender, "&eИспользование: /raskolnpc guard squad remove <UUID-стража>");
                     return;
                 }
-                var guardId = NpcCommandParser.parseId(args[3]);
+                var guardId = service.resolveNpcId(args[3]);
                 if (guardId.isEmpty()) {
-                    messages.sendRaw(sender, "&cНекорректный UUID стража.");
+                    messages.sendRaw(sender, "&cНекорректный ID стража.");
                     return;
                 }
                 squads.remove(guardId.get()).whenComplete((removed, error) -> runMain(sender, () ->
@@ -920,7 +920,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 }
                 case "patrol" -> {
                     if (args.length != 11) {
-                        messages.sendRaw(sender, "&eИспользование: /raskolnpc guard squad order <UUID> patrol <x1> <y1> <z1> <x2> <y2> <z2>");
+                        messages.sendRaw(sender, "&eИспользование: /raskolnpc guard squad order <ID> patrol <x1> <y1> <z1> <x2> <y2> <z2>");
                         return;
                     }
                     type = GuardOrder.Type.PATROL;
@@ -963,12 +963,12 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (args.length != 3) {
-            messages.sendRaw(sender, "&eИспользование: /raskolnpc guard repair <UUID>");
+            messages.sendRaw(sender, "&eИспользование: /raskolnpc guard repair <ID>");
             return;
         }
-        var parsedId = NpcCommandParser.parseId(args[2]);
+        var parsedId = service.resolveNpcId(args[2]);
         if (parsedId.isEmpty()) {
-            messages.sendRaw(sender, "&cНекорректный UUID стража.");
+            messages.sendRaw(sender, "&cНекорректный ID стража.");
             return;
         }
         try {
@@ -1012,12 +1012,12 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (args.length < 4) {
-            messages.sendRaw(sender, "&eИспользование: /raskolnpc guard order <UUID> <hold|return|defend|escort|patrol|clear>");
+            messages.sendRaw(sender, "&eИспользование: /raskolnpc guard order <ID> <hold|return|defend|escort|patrol|clear>");
             return;
         }
-        var parsedId = NpcCommandParser.parseId(args[2]);
+        var parsedId = service.resolveNpcId(args[2]);
         if (parsedId.isEmpty()) {
-            messages.sendRaw(sender, "&cНекорректный UUID стража.");
+            messages.sendRaw(sender, "&cНекорректный ID стража.");
             return;
         }
         if (service.findVisibleGuard(player, parsedId.get()).isEmpty()) {
@@ -1057,7 +1057,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                 }
                 case "patrol" -> {
                     if (args.length != 10) {
-                        messages.sendRaw(sender, "&eИспользование: /raskolnpc guard order <UUID> patrol <x1> <y1> <z1> <x2> <y2> <z2>");
+                        messages.sendRaw(sender, "&eИспользование: /raskolnpc guard order <ID> patrol <x1> <y1> <z1> <x2> <y2> <z2>");
                         return;
                     }
                     type = GuardOrder.Type.PATROL;
@@ -1175,12 +1175,12 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (args.length < 3) {
-            messages.sendRaw(sender, "&eИспользование: /raskolnpc guard info <UUID>");
+            messages.sendRaw(sender, "&eИспользование: /raskolnpc guard info <ID>");
             return;
         }
-        var id = NpcCommandParser.parseId(args[2]);
+        var id = service.resolveNpcId(args[2]);
         if (id.isEmpty()) {
-            messages.sendRaw(sender, "&cНекорректный UUID стража.");
+            messages.sendRaw(sender, "&cНекорректный ID стража.");
             return;
         }
         try {
@@ -1191,7 +1191,7 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             }
             NpcRecord record = guard.get();
             messages.sendRaw(sender, "&6Страж: &f" + record.name());
-            messages.sendRaw(sender, "&7UUID: &f" + record.id());
+            messages.sendRaw(sender, "&7ID: &f" + record.id().displayString());
             messages.sendRaw(sender, "&7Нация: &f" + record.nationId()
                     + " &7Город размещения: &f" + record.townId());
             messages.sendRaw(sender, "&7Состояние: &f" + record.state());
@@ -1335,16 +1335,16 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
         messages.sendRaw(sender, "&6NPC в реестре: &f" + records.size());
         for (NpcRecord record : records) {
             messages.sendRaw(sender, "&e" + record.type() + " &f" + record.name()
-                    + " &7(" + record.id() + ") &8— " + record.state());
+                    + " &7(#" + record.id().displayString() + ") &8— " + record.state());
         }
     }
 
     private void info(CommandSender sender, String[] args) {
         if (args.length < 2) {
-            messages.sendRaw(sender, "&eИспользование: /raskolnpc info <UUID>");
+            messages.sendRaw(sender, "&eИспользование: /raskolnpc info <ID>");
             return;
         }
-        var id = NpcCommandParser.parseId(args[1]);
+        var id = service.resolveNpcId(args[1]);
         if (id.isEmpty()) {
             messages.sendRaw(sender, "&cНекорректный UUID.");
             return;
@@ -1360,17 +1360,17 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
                     messages.sendRaw(sender, "&6NPC: &f" + npc.name());
                     messages.sendRaw(sender, "&7Тип: &f" + npc.type()
                             + " &7Состояние: &f" + npc.state());
-                    messages.sendRaw(sender, "&7UUID: &f" + npc.id());
+                    messages.sendRaw(sender, "&7ID: &f" + npc.id().displayString());
                     messages.sendRaw(sender, "&7Entity UUID: &f" + npc.entityUuid());
                 }));
     }
 
     private void delete(CommandSender sender, String[] args) {
         if (args.length < 2) {
-            messages.sendRaw(sender, "&eИспользование: /raskolnpc delete <UUID>");
+            messages.sendRaw(sender, "&eИспользование: /raskolnpc delete <ID>");
             return;
         }
-        var id = NpcCommandParser.parseId(args[1]);
+        var id = service.resolveNpcId(args[1]);
         if (id.isEmpty()) {
             messages.sendRaw(sender, "&cНекорректный UUID.");
             return;
@@ -1398,9 +1398,9 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
             messages.sendRaw(sender, "&e/" + label + " integrations &7— состояние интеграций");
         }
         messages.sendRaw(sender, "&e/" + label + " create resident <имя> &7— создать жителя");
-        messages.sendRaw(sender, "&e/" + label + " resident quest accept <UUID> <ID> &7— принять поручение жителя");
-        messages.sendRaw(sender, "&e/" + label + " resident quest submit <UUID> <ID> &7— сдать ресурсы жителю");
-        messages.sendRaw(sender, "&e/" + label + " resident quest abandon <UUID> <ID> &7— отменить принятое поручение");
+        messages.sendRaw(sender, "&e/" + label + " resident quest accept <ID> <ID> &7— принять поручение жителя");
+        messages.sendRaw(sender, "&e/" + label + " resident quest submit <ID> <ID> &7— сдать ресурсы жителю");
+        messages.sendRaw(sender, "&e/" + label + " resident quest abandon <ID> <ID> &7— отменить принятое поручение");
         messages.sendRaw(sender, "&e/" + label + " resident quest reputation [UUID] &7— репутация игрока");
         messages.sendRaw(sender, "&e/" + label + " resident quest active [UUID] &7— активные поручения");
         if (sender.hasPermission(PERMISSION)) {
@@ -1412,22 +1412,22 @@ public final class NpcCommand implements CommandExecutor, TabCompleter {
         if (service.isGuardHiringEnabled()) {
             messages.sendRaw(sender, "&e/" + label + " guard hire <уровень> <имя> &7— нанять стража");
             messages.sendRaw(sender, "&e/" + label + " guard list &7— состав стражи вашей нации");
-            messages.sendRaw(sender, "&e/" + label + " guard order <UUID> <приказ> &7— приказ стражу");
-            messages.sendRaw(sender, "&e/" + label + " guard repair <UUID> &7— ремонт экипировки стража за материалы");
+            messages.sendRaw(sender, "&e/" + label + " guard order <ID> <приказ> &7— приказ стражу");
+            messages.sendRaw(sender, "&e/" + label + " guard repair <ID> &7— ремонт экипировки стража за материалы");
             if (sender.hasPermission(PERMISSION)) messages.sendRaw(sender, "&e/" + label + " guard squad <create|list|add|remove|delete> &7— управление отрядами");
-            messages.sendRaw(sender, "&e/" + label + " guard info <UUID> &7— карточка стража");
+            messages.sendRaw(sender, "&e/" + label + " guard info <ID> &7— карточка стража");
             messages.sendRaw(sender, "&e/" + label + " guard general appoint|dismiss <игрок> &7— управление генералами");
             messages.sendRaw(sender, "&e/" + label + " guard general list &7— список генералов");
         }
         if (sender.hasPermission(PERMISSION)) {
             messages.sendRaw(sender, "&e/" + label + " list &7— список NPC");
-            messages.sendRaw(sender, "&e/" + label + " info <UUID> &7— информация");
-            messages.sendRaw(sender, "&e/" + label + " delete <UUID> &7— удалить NPC");
-            messages.sendRaw(sender, "&e/" + label + " resident schedule list <UUID> &7— расписание жителя");
+            messages.sendRaw(sender, "&e/" + label + " info <ID> &7— информация");
+            messages.sendRaw(sender, "&e/" + label + " delete <ID> &7— удалить NPC");
+            messages.sendRaw(sender, "&e/" + label + " resident schedule list <ID> &7— расписание жителя");
             messages.sendRaw(sender, "&e/" + label + " resident schedule add ... &7— добавить запись");
             messages.sendRaw(sender, "&e/" + label + " resident setpoint/delpoint ... &7— точки жителя");
             messages.sendRaw(sender, "&e/" + label + " resident reload-dialogues &7— перезагрузить диалоги");
-            messages.sendRaw(sender, "&e/" + label + " resident stock <UUID> &7— запасы предприятия");
+            messages.sendRaw(sender, "&e/" + label + " resident stock <ID> &7— запасы предприятия");
             messages.sendRaw(sender, "&e/" + label + " guard rent review &7— спорные платежи");
             messages.sendRaw(sender, "&e/" + label + " guard hire review &7— спорные операции найма");
             messages.sendRaw(sender, "&e/" + label + " guard hire resolve <ID> <paid|failed|refunded> &7— разрешить найм");
