@@ -13,19 +13,19 @@ RaskolNPC stores guards as persistent NPC records. In the plugin's terminology, 
 ## Roster and generals
 
 - `/raskolnpc guard list` lists guards visible to the player's nation.
-- `/raskolnpc guard info <UUID>` displays a guard visible to the player's nation.
+- `/raskolnpc guard info <ID>` displays a guard visible to the player's nation.
 - `/raskolnpc guard general appoint <player>` and `dismiss <player>` manage the already-configured Towny nation rank. RaskolNPC does not create or rewrite Towny rank configuration.
 
 ## Orders
 
 A nation king or administrator can issue orders to a guard visible in their nation:
 
-- `/raskolnpc guard order <UUID> hold` — remain at the current position.
-- `/raskolnpc guard order <UUID> return` — return to the guard's persisted post.
-- `/raskolnpc guard order <UUID> defend` — move to the issuer's current position and hold there.
-- `/raskolnpc guard order <UUID> escort` — follow the player who issued the order.
-- `/raskolnpc guard order <UUID> patrol <x1> <y1> <z1> <x2> <y2> <z2>` — patrol between two waypoints in the issuer's current world.
-- `/raskolnpc guard order <UUID> clear` — remove the persisted order.
+- `/raskolnpc guard order <ID> hold` — remain at the current position.
+- `/raskolnpc guard order <ID> return` — return to the guard's persisted post.
+- `/raskolnpc guard order <ID> defend` — move to the issuer's current position and hold there.
+- `/raskolnpc guard order <ID> escort` — follow the player who issued the order.
+- `/raskolnpc guard order <ID> patrol <x1> <y1> <z1> <x2> <y2> <z2>` — patrol between two waypoints in the issuer's current world.
+- `/raskolnpc guard order <ID> clear` — remove the persisted order.
 
 Orders and patrol waypoints are stored in SQLite. One shared scheduler processes only a configured number of guards per pass. Movement uses small steps, checks passable feet/head blocks, attempts a simple left/right sidestep around a single blocked step, and never force-loads destination chunks. If the destination world or chunk is unavailable, movement pauses until it is available.
 
@@ -52,13 +52,13 @@ Administrators can use `/raskolnpc integrations` to inspect detected providers. 
 
 ## Guard squads (initial management layer)
 
-Small persistent squads can be created and managed by server administrators. A squad stores its name, creator, and member guard UUIDs in SQLite. Each guard can belong to at most one squad, and the configured squad size is capped at 10 (`guards.squad-max-members`). Deleting a squad removes its membership rows without deleting the guards.
+Small persistent squads can be created and managed by server administrators. A squad stores its name, creator, and member guard UUIDs in SQLite. Each guard can belong to at most one squad, and the configured squad size is capped at 10 (`guards.squad-max-members`). Player-facing guard commands accept the persistent four-digit public NPC ID; internal UUIDs remain stored in squad membership and entity bindings. Legacy UUID command arguments remain accepted. Deleting a squad removes its membership rows without deleting the guards.
 
 Commands:
 - `/raskolnpc guard squad create <name>`
 - `/raskolnpc guard squad list`
-- `/raskolnpc guard squad add <squad-uuid> <guard-uuid>`
-- `/raskolnpc guard squad remove <guard-uuid>`
+- `/raskolnpc guard squad add <squad-uuid> <guard-ID>`
+- `/raskolnpc guard squad remove <guard-ID>`
 - `/raskolnpc guard squad delete <squad-uuid>`
 - `/raskolnpc guard squad order <squad-uuid> hold|return|defend|escort`
 - `/raskolnpc guard squad order <squad-uuid> rally` — gather the squad around the issuing player's current position using separate nearby destinations.
@@ -91,6 +91,6 @@ Durability is stored by Minecraft with the entity's equipment data, rather than 
 
 ## Equipment repair
 
-An authorized kingdom member or administrator can run `/raskolnpc guard repair <UUID>` while within six blocks of a loaded guard. The command validates guard visibility/authority before changing equipment. Repair restores supported damaged main-hand, off-hand, and armor items to full durability. It consumes materials from the player's inventory; all required materials are checked before any are removed or any item is changed, so an insufficient-material attempt is atomic.
+An authorized kingdom member or administrator can run `/raskolnpc guard repair <ID>` while within six blocks of a loaded guard. The command validates guard visibility/authority before changing equipment. Repair restores supported damaged main-hand, off-hand, and armor items to full durability. It consumes materials from the player's inventory; all required materials are checked before any are removed or any item is changed, so an insufficient-material attempt is atomic.
 
 The current material recipe charges one unit per quarter of an item's maximum durability lost (rounded up): leather equipment uses leather; chainmail and iron use iron ingots; gold uses gold ingots; diamond uses diamonds; netherite uses netherite ingots; wooden/stone weapons, bows, crossbows, and shields use sticks; elytra use phantom membranes; turtle helmets use turtle scutes. Unsupported item types are left unchanged and reported. Repair requires the guard entity to be loaded and within six blocks. This is the first repair implementation; a dedicated blacksmith NPC interface, Towny bank payments, and repair station progression remain future work.
