@@ -399,6 +399,7 @@ class DatabaseMigrationsTest {
                 for (int version = 1; version <= 20; version++) {
                     statement.executeUpdate("INSERT INTO schema_migrations(version) VALUES (" + version + ")");
                 }
+                statement.execute("CREATE TABLE npcs(id TEXT PRIMARY KEY)");
                 statement.execute("CREATE TABLE resident_profiles(npc_id TEXT PRIMARY KEY)");
                 statement.execute("""
                         CREATE TABLE resident_trade_transactions (
@@ -495,7 +496,7 @@ class DatabaseMigrationsTest {
                     () -> DatabaseMigrations.migrate(connection));
             assertTrue(error.getMessage().contains("newer than this RaskolNPC build supports"));
             assertEquals(99, schemaVersion(connection));
-            assertEquals(26, migrationCount(connection));
+            assertEquals(27, migrationCount(connection));
         }
     }
 
@@ -512,7 +513,7 @@ class DatabaseMigrationsTest {
                     () -> DatabaseMigrations.migrate(connection));
             assertTrue(error.getMessage().contains("migration history is incomplete"));
             assertEquals(26, schemaVersion(connection));
-            assertEquals(24, migrationCount(connection));
+            assertEquals(25, migrationCount(connection));
         }
     }
 
