@@ -129,6 +129,12 @@ public final class NpcCommandService {
         }
     }
 
+    public String displayNpcId(NpcId id) {
+        if (id == null) return "????";
+        return registry.get(id).map(record -> record.id().displayString())
+                .orElseGet(id::displayString);
+    }
+
     public boolean isTownyIntegrationEnabled() {
         return townyResidents != null;
     }
