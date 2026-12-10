@@ -1208,6 +1208,13 @@ public final class DatabaseMigrations {
                 }
             }
             statement.execute("CREATE UNIQUE INDEX idx_npcs_public_id ON npcs(public_id)");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS npc_public_id_allocator (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        lock_version INTEGER NOT NULL DEFAULT 0
+                    )
+                    """);
+            statement.execute("INSERT OR IGNORE INTO npc_public_id_allocator(id, lock_version) VALUES (1, 0)");
             statement.execute("INSERT INTO schema_migrations(version) VALUES (26)");
             connection.commit();
         } catch (SQLException | RuntimeException | Error exception) {
