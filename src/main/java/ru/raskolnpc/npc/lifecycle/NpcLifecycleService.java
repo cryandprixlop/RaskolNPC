@@ -82,12 +82,15 @@ public final class NpcLifecycleService {
         }
 
         CompletableFuture<NpcRecord> operation = repository.insert(record)
-                .thenApply(ignored -> {
-                    if (!registry.register(record)) {
+                .thenCompose(ignored -> repository.findById(record.id()))
+                .thenApply(saved -> {
+                    NpcRecord persisted = saved.orElseThrow(() ->
+                            new NpcLifecycleException("Created NPC could not be reloaded from storage."));
+                    if (!registry.register(persisted)) {
                         throw new NpcLifecycleException(
-                                "Generated NPC identifier is already registered: " + record.id());
+                                "Generated NPC identifier is already registered: " + persisted.id());
                     }
-                    return record;
+                    return persisted;
                 });
         return operation.whenComplete((ignored, error) -> releaseCreationSlot());
     }
