@@ -1207,7 +1207,7 @@ public final class DatabaseMigrations {
                     }
                 }
             }
-            statement.execute("CREATE UNIQUE INDEX idx_npcs_public_id ON npcs(public_id)");
+            statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_npcs_public_id ON npcs(public_id)");
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS npc_public_id_allocator (
                         id INTEGER PRIMARY KEY CHECK (id = 1),
