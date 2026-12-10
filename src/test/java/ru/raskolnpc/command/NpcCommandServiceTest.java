@@ -73,6 +73,26 @@ class NpcCommandServiceTest {
         verify(lifecycle).find(id);
     }
 
+
+    @Test
+    void resolvesPublicNpcIdsAndLegacyUuidsToTheSameStableIdentity() {
+        NpcRegistry registry = new NpcRegistry();
+        NpcRecord original = record("2026-01-01T00:00:00Z");
+        var publicId = new ru.raskolnpc.npc.model.NpcId(original.id().value(), 1456);
+        NpcRecord persisted = new NpcRecord(publicId, original.type(), original.name(),
+                original.ownerUuid(), original.townId(), original.nationId(), original.state(),
+                original.dataJson(), original.createdAt(), original.updatedAt(),
+                original.entityUuid(), original.spawnLocation());
+        registry.put(persisted);
+        NpcCommandService commands = service(mock(NpcLifecycleService.class), registry);
+
+        assertEquals(publicId, commands.resolveNpcId("1456").orElseThrow());
+        assertEquals(publicId, commands.resolveNpcId(publicId.toString()).orElseThrow());
+        assertEquals("1456", commands.displayNpcId(publicId));
+        assertTrue(commands.resolveNpcId("9999").isEmpty());
+        assertTrue(commands.resolveNpcId("not-an-id").isEmpty());
+    }
+
     @Test
     void failsResidentCreationWhenTownAuthorizationFailsBeforePersistence() {
         Player player = mock(Player.class);
