@@ -72,7 +72,7 @@ For a simple movement check, replace `<ID>` with the resident UUID:
 ```
 
 4. Confirm the entries with `/raskolnpc resident schedule list <ID>`.
-5. Keep the resident and both destination chunks loaded while observing movement. The resident moves in bounded steps; it does not teleport or force-load chunks.
+5. Keep the resident and both destination chunks loaded while observing movement. The resident advances in bounded short steps rather than jumping directly to the destination, and it does not force-load chunks.
 
 Schedule day and time are derived from the resident's own Minecraft world: the world age advances the seven-day cycle (day zero is Monday), and the world's time-of-day is mapped to the displayed `HH:mm` interval. These are not real-world weekdays or wall-clock time. When no entry is active, the resident returns toward HOME. To test a normal routine later, replace the all-day entries with narrower intervals and add other activities/destinations.
 
