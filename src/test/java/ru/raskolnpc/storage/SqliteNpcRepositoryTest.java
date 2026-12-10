@@ -157,6 +157,36 @@ class SqliteNpcRepositoryTest {
                 .orElseThrow().id().publicId());
     }
 
+
+    @Test
+    void concurrentInsertsAllocateDistinctPublicIds() {
+        JavaPlugin plugin = mock(JavaPlugin.class);
+        when(plugin.getDataFolder()).thenReturn(temporaryDirectory.toFile());
+        when(plugin.getLogger()).thenReturn(Logger.getLogger("RaskolNPC-concurrent-id-test"));
+        DatabaseManager concurrentDatabase = new DatabaseManager(
+                plugin, "npc-concurrent.sqlite", 4);
+        try {
+            concurrentDatabase.initialize().join();
+            SqliteNpcRepository concurrentRepository =
+                    new SqliteNpcRepository(concurrentDatabase);
+            var inserts = java.util.stream.IntStream.range(0, 40)
+                    .mapToObj(index -> concurrentRepository.insert(
+                            NpcRecord.create(NpcType.RESIDENT, "Concurrent " + index,
+                                    null, "town-1", "nation-1", "{}")))
+                    .toArray(java.util.concurrent.CompletableFuture[]::new);
+            java.util.concurrent.CompletableFuture.allOf(inserts).join();
+
+            var saved = concurrentRepository.findAll().join();
+            var publicIds = saved.stream().map(record -> record.id().publicId())
+                    .collect(java.util.stream.Collectors.toSet());
+            assertEquals(40, saved.size());
+            assertEquals(40, publicIds.size());
+            assertTrue(publicIds.stream().allMatch(id -> id >= 1000 && id <= 9999));
+        } finally {
+            concurrentDatabase.close();
+        }
+    }
+
     @Test
     void persistsSpawnLocationBeforeEntityBindingExists() {
         NpcSpawnLocation spawnLocation = new NpcSpawnLocation(
