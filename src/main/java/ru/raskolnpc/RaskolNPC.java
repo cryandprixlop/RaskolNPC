@@ -331,6 +331,13 @@ public final class RaskolNPC extends JavaPlugin {
                 getConfig().getDouble("guards.base-hire-cost", 100.0),
                 getConfig().getDouble("guards.base-daily-rent", 10.0));
         commandService.setGuardHiringPaymentRepository(hiringPayments);
+        getLogger().info("Guard hiring capability at startup: "
+                + (commandService.isGuardHiringEnabled() ? "ENABLED" : "DISABLED")
+                + " (Towny detected=" + townyEnabled
+                + ", access adapter=" + (townyKingdomGuardAccess != null)
+                + ", town bank adapter=" + (availableGuardRentEconomy != null)
+                + ", nation limits=" + (townyEnabled ? "available" : "unavailable")
+                + ", payment journal=initialized).");
         commandService.setResidentProfileService(residentProfileService);
         commandService.setResidentBehaviorService(residentBehaviorService);
         if (townyKingdomGuardAccess != null) {
