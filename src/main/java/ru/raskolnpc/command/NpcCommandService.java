@@ -279,11 +279,10 @@ public final class NpcCommandService {
             placement = guardAccess.resolvePlacement(player, location);
             reservation = guardLimits.reserve(placement.nationId(), guardsPerNation, registry);
         } catch (RuntimeException exception) {
-            plugin.getLogger().log(java.util.logging.Level.WARNING,
+            logGuardHire(java.util.logging.Level.WARNING,
                     "Guard hire rejected before any bank operation: player=" + player.getName()
                             + ", playerUuid=" + player.getUniqueId()
-                            + ", world=" + (location.getWorld() == null
-                                    ? "unknown" : location.getWorld().getName())
+                            + ", world=" + worldName(location)
                             + ", position=" + location.getBlockX() + ","
                             + location.getBlockY() + "," + location.getBlockZ()
                             + ", cause=" + exception.getClass().getName()
@@ -292,12 +291,13 @@ public final class NpcCommandService {
         }
 
         String paymentId = UUID.randomUUID().toString();
-        plugin.getLogger().info("Guard hire validated: payment=" + paymentId
-                + ", player=" + player.getName() + ", town=" + placement.townId()
-                + ", nation=" + placement.nationId() + ", level=" + level
-                + ", world=" + location.getWorld().getName()
-                + ", position=" + location.getBlockX() + ","
-                + location.getBlockY() + "," + location.getBlockZ());
+        logGuardHire(java.util.logging.Level.INFO,
+                "Guard hire validated: payment=" + paymentId
+                        + ", player=" + player.getName() + ", town=" + placement.townId()
+                        + ", nation=" + placement.nationId() + ", level=" + level
+                        + ", world=" + worldName(location)
+                        + ", position=" + location.getBlockX() + ","
+                        + location.getBlockY() + "," + location.getBlockZ(), null);
         GuardHiringPayment payment = new GuardHiringPayment(
                 paymentId, null, player.getUniqueId(), placement.townId(),
                 placement.nationId(), name, level, hireCost, dailyRent,
@@ -305,21 +305,23 @@ public final class NpcCommandService {
 
         return journal.create(payment).thenCompose(created -> {
             if (!created) {
-                plugin.getLogger().severe("Guard hire stopped before withdrawal: payment journal "
-                        + "rejected operation " + paymentId + ".");
+                logGuardHire(java.util.logging.Level.SEVERE,
+                        "Guard hire stopped before withdrawal: payment journal "
+                                + "rejected operation " + paymentId + ".", null);
                 return CompletableFuture.failedFuture(
                         new IllegalStateException("Не удалось зарегистрировать операцию найма."));
             }
-            plugin.getLogger().info("Guard hire journal created: payment=" + paymentId
-                    + ", town=" + placement.townId() + ", nation=" + placement.nationId()
-                    + ". Starting Towny bank withdrawal.");
+            logGuardHire(java.util.logging.Level.INFO,
+                    "Guard hire journal created: payment=" + paymentId
+                            + ", town=" + placement.townId() + ", nation=" + placement.nationId()
+                            + ". Starting Towny bank withdrawal.", null);
             return onMainThread(() -> {
                 final boolean withdrawn;
                 try {
                     withdrawn = townBank.withdraw(placement.townId(), hireCost,
                             "RaskolNPC guard hire: " + name + " (level " + level + ")");
                 } catch (Throwable ambiguous) {
-                    plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                    logGuardHire(java.util.logging.Level.SEVERE,
                             "Guard hire withdrawal outcome is unknown: payment=" + paymentId
                                     + ", town=" + placement.townId(), ambiguous);
                     return journal.transition(paymentId, "IN_PROGRESS", "REVIEW_REQUIRED",
@@ -330,15 +332,17 @@ public final class NpcCommandService {
                                             + "Операция передана администратору на проверку.", ambiguous)));
                 }
                 if (!withdrawn) {
-                    plugin.getLogger().warning("Towny declined guard hire withdrawal: payment="
-                            + paymentId + ", town=" + placement.townId());
+                    logGuardHire(java.util.logging.Level.WARNING,
+                            "Towny declined guard hire withdrawal: payment="
+                                    + paymentId + ", town=" + placement.townId(), null);
                     return journal.transition(paymentId, "IN_PROGRESS", "DEBIT_FAILED",
                                     "Towny returned false; no debit was confirmed.")
                             .thenCompose(ignored -> CompletableFuture.failedFuture(
                                     new IllegalStateException("В банке города недостаточно средств.")));
                 }
-                plugin.getLogger().info("Towny confirmed guard hire withdrawal: payment="
-                        + paymentId + ", town=" + placement.townId());
+                logGuardHire(java.util.logging.Level.INFO,
+                        "Towny confirmed guard hire withdrawal: payment="
+                                + paymentId + ", town=" + placement.townId(), null);
                 return journal.transition(paymentId, "IN_PROGRESS", "DEBIT_CONFIRMED", null)
                         .thenCompose(marked -> {
                             if (!marked) return markHiringReview(journal, paymentId, "IN_PROGRESS",
@@ -376,7 +380,7 @@ public final class NpcCommandService {
 
         return creation.handle((record, creationError) -> {
             if (creationError != null) {
-                plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                logGuardHire(java.util.logging.Level.SEVERE,
                         "Guard NPC database creation failed after confirmed debit: payment="
                                 + payment.paymentId() + ", town=" + placement.townId()
                                 + ", nation=" + placement.nationId(), unwrap(creationError));
@@ -384,9 +388,10 @@ public final class NpcCommandService {
                         "NPC persistence failed after confirmed debit; automatic refund was withheld: "
                                 + safeMessage(unwrap(creationError)), unwrap(creationError));
             }
-            plugin.getLogger().info("Guard NPC record created: payment=" + payment.paymentId()
-                    + ", npc=" + record.id() + ", town=" + placement.townId()
-                    + ", nation=" + placement.nationId() + ". Persisting payment link.");
+            logGuardHire(java.util.logging.Level.INFO,
+                    "Guard NPC record created: payment=" + payment.paymentId()
+                            + ", npc=" + record.id() + ", town=" + placement.townId()
+                            + ", nation=" + placement.nationId() + ". Persisting payment link.", null);
             return journal.attachNpcId(payment.paymentId(), record.id().toString())
                     .handle((attached, attachError) -> {
                         if (attachError != null) return markHiringReview(journal, payment.paymentId(),
@@ -400,7 +405,7 @@ public final class NpcCommandService {
                                 onMainThread(() -> entities.spawnAsync(record, location))
                                         .handle((spawned, spawnError) -> {
                                             if (spawnError != null) {
-                                                plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                                                logGuardHire(java.util.logging.Level.SEVERE,
                                                         "Guard entity spawn failed: payment="
                                                                 + payment.paymentId() + ", npc="
                                                                 + record.id() + ", town="
@@ -416,10 +421,11 @@ public final class NpcCommandService {
                                                                     placement, name, spawnError);
                                                         });
                                             }
-                                            plugin.getLogger().info("Guard entity spawned and bound: payment="
-                                                    + payment.paymentId() + ", npc=" + record.id()
-                                                    + ", entity=" + spawned.entityUuid()
-                                                    + ", town=" + placement.townId());
+                                            logGuardHire(java.util.logging.Level.INFO,
+                                                    "Guard entity spawned and bound: payment="
+                                                            + payment.paymentId() + ", npc=" + record.id()
+                                                            + ", entity=" + spawned.entityUuid()
+                                                            + ", town=" + placement.townId(), null);
                                             return journal.transition(payment.paymentId(),
                                                             "DEBIT_CONFIRMED", "COMPLETED", null)
                                                     .handle((completed, completionError) -> {
@@ -518,6 +524,18 @@ public final class NpcCommandService {
                     throw new CompletionException(new IllegalStateException(
                             "Найм требует ручной проверки. ID операции: " + paymentId, cause));
                 });
+    }
+
+    private void logGuardHire(java.util.logging.Level level, String message, Throwable error) {
+        java.util.logging.Logger logger = plugin.getLogger();
+        if (logger == null) return;
+        if (error == null) logger.log(level, message);
+        else logger.log(level, message, error);
+    }
+
+    private static String worldName(Location location) {
+        return location == null || location.getWorld() == null
+                ? "unknown" : location.getWorld().getName();
     }
 
     private static String safeMessage(Throwable error) {
