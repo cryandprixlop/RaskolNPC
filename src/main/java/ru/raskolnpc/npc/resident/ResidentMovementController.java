@@ -9,6 +9,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Openable;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mob;
+import org.bukkit.util.BoundingBox;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -165,7 +166,7 @@ public final class ResidentMovementController {
             double travel = Math.min(stepSize, distance);
             Location next = step(current, wx / distance * travel,
                     wy / distance * travel, wz / distance * travel);
-            if (!isSafeStep(world, next, false, true)) {
+            if (!isSafeStep(world, next, false, true, entity, current)) {
                 routes.remove(entityId);
                 return false;
             }
@@ -299,6 +300,48 @@ public final class ResidentMovementController {
         }
         next.setPitch(current.getPitch());
         return next;
+    }
+
+    /**
+     * Validates the full entity hitbox, not only the block column under its centre.
+     * This prevents villagers clipping their shoulders into walls and fence posts
+     * while following a path made of block-centred waypoints.
+     */
+    private static boolean isSafeStep(World world, Location next,
+                                      boolean allowOpenables, boolean openOpenables,
+                                      Entity entity, Location current) {
+        if (!isSafeStep(world, next, allowOpenables, openOpenables)) return false;
+        BoundingBox currentBox = entity.getBoundingBox();
+        if (currentBox == null) return true;
+
+        double dx = next.getX() - current.getX();
+        double dy = next.getY() - current.getY();
+        double dz = next.getZ() - current.getZ();
+        BoundingBox nextBox = currentBox.clone().shift(dx, dy, dz);
+
+        int minX = nextBox.getMinX() == Math.floor(nextBox.getMinX())
+                ? (int) nextBox.getMinX() : (int) Math.floor(nextBox.getMinX());
+        int maxX = (int) Math.floor(nextBox.getMaxX() - 1.0E-7);
+        int minY = (int) Math.floor(nextBox.getMinY());
+        int maxY = (int) Math.floor(nextBox.getMaxY() - 1.0E-7);
+        int minZ = (int) Math.floor(nextBox.getMinZ());
+        int maxZ = (int) Math.floor(nextBox.getMaxZ() - 1.0E-7);
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                if (!openOpenables) continue;
+                for (int y = minY; y <= maxY; y++) {
+                    Block block = world.getBlockAt(x, y, z);
+                    BlockData data = block.getBlockData();
+                    if (data instanceof Openable openable && !openable.isOpen()) {
+                        openable.setOpen(true);
+                        block.setBlockData(data);
+                    }
+                }
+            }
+        }
+        return !world.hasCollisionsIn(nextBox);
     }
 
     private static boolean isSafeStep(World world, Location next,
