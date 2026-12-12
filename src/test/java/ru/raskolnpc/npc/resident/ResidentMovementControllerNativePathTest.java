@@ -7,12 +7,14 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Openable;
 import org.bukkit.entity.Mob;
+import org.bukkit.util.BoundingBox;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -86,6 +88,33 @@ class ResidentMovementControllerNativePathTest {
         verify(openable).setOpen(true);
         verify(gate).setBlockData(openable);
         verify(mob).teleport(any(Location.class));
+    }
+
+    @Test
+    void refusesToTeleportWhenTheFullVillagerHitboxWouldClipIntoAWall() {
+        World world = safeWorld();
+        Mob mob = mock(Mob.class);
+        Pathfinder pathfinder = mock(Pathfinder.class);
+        Pathfinder.PathResult path = mock(Pathfinder.PathResult.class);
+        Location current = new Location(world, 0.5, 64.0, 0.5);
+        Location waypoint = new Location(world, 3.5, 64.0, 0.5);
+
+        when(mob.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(mob.getLocation()).thenReturn(current);
+        when(mob.getBoundingBox()).thenReturn(
+                new BoundingBox(0.2, 64.0, 0.2, 0.8, 65.8, 0.8));
+        when(mob.getPathfinder()).thenReturn(pathfinder);
+        when(pathfinder.findPath(any(Location.class))).thenReturn(path);
+        when(path.canReachFinalPoint()).thenReturn(true);
+        when(path.getNextPointIndex()).thenReturn(0);
+        when(path.getPoints()).thenReturn(List.of(waypoint));
+        when(world.hasCollisionsIn(any(BoundingBox.class))).thenReturn(true);
+
+        assertFalse(new ResidentMovementController(0.8).moveTowards(
+                mob, new Location(world, 4.5, 64.0, 0.5)));
+
+        verify(world).hasCollisionsIn(any(BoundingBox.class));
+        verify(mob, never()).teleport(any(Location.class));
     }
 
     private static World safeWorld() {
