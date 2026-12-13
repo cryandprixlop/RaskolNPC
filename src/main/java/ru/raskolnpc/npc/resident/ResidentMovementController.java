@@ -50,13 +50,20 @@ public final class ResidentMovementController {
         private final int targetX;
         private final int targetZ;
         private final List<Location> waypoints;
+        private final boolean nativePath;
         private int index;
 
         private CachedRoute(UUID worldId, int targetX, int targetZ, List<Location> waypoints) {
+            this(worldId, targetX, targetZ, waypoints, false);
+        }
+
+        private CachedRoute(UUID worldId, int targetX, int targetZ,
+                            List<Location> waypoints, boolean nativePath) {
             this.worldId = worldId;
             this.targetX = targetX;
             this.targetZ = targetZ;
             this.waypoints = waypoints;
+            this.nativePath = nativePath;
         }
     }
 
@@ -167,6 +174,16 @@ public final class ResidentMovementController {
             Location next = step(current, wx / distance * travel,
                     wy / distance * travel, wz / distance * travel);
             if (!isSafeStep(world, next, false, true, entity, current)) {
+                // A native route can be valid for the mob's centre while too narrow
+                // for its full hitbox. Re-plan around the obstruction instead of
+                // asking Paper for the same unsafe route on every movement tick.
+                if (route.nativePath) {
+                    CachedRoute fallback = findGridRoute(entity, current, destination, world);
+                    if (fallback != null) {
+                        routes.put(entityId, fallback);
+                        return followOrFindRoute(entity, current, destination, world);
+                    }
+                }
                 routes.remove(entityId);
                 return false;
             }
@@ -187,7 +204,7 @@ public final class ResidentMovementController {
             CachedRoute nativeRoute = findNativeRoute(mob, destination, world);
             if (nativeRoute != null) return nativeRoute;
         }
-        return findGridRoute(current, destination, world);
+        return findGridRoute(entity, current, destination, world);
     }
 
     /**
@@ -221,7 +238,7 @@ public final class ResidentMovementController {
             }
             return remaining.isEmpty() ? null
                     : new CachedRoute(world.getUID(), destination.getBlockX(),
-                            destination.getBlockZ(), remaining);
+                            destination.getBlockZ(), remaining, true);
         } catch (RuntimeException | LinkageError unavailable) {
             // Keep residents safe if a server fork exposes an incompatible pathfinder.
             return null;
@@ -229,7 +246,8 @@ public final class ResidentMovementController {
     }
 
     /** Inspects a bounded number of cells and never reads an unloaded chunk. */
-    private CachedRoute findGridRoute(Location current, Location destination, World world) {
+    private CachedRoute findGridRoute(Entity entity, Location current,
+                                      Location destination, World world) {
         int startX = current.getBlockX();
         int startZ = current.getBlockZ();
         int targetX = destination.getBlockX();
@@ -264,7 +282,7 @@ public final class ResidentMovementController {
                 if (nextCost >= costs.getOrDefault(nextKey, Integer.MAX_VALUE)) continue;
                 Location candidate = new Location(world, nextX + 0.5,
                         current.getY(), nextZ + 0.5, current.getYaw(), current.getPitch());
-                if (!isSafeStep(world, candidate, true, false)) continue;
+                if (!isSafeEntityPosition(world, candidate, entity, current)) continue;
                 parents.put(nextKey, node.key);
                 costs.put(nextKey, nextCost);
                 open.add(new SearchNode(nextX, nextZ, nextCost, targetX, targetZ));
@@ -286,6 +304,33 @@ public final class ResidentMovementController {
         java.util.Collections.reverse(reversed);
         if (reversed.isEmpty()) return null;
         return new CachedRoute(world.getUID(), targetX, targetZ, reversed);
+    }
+
+    /**
+     * Grid planning must account for the whole NPC body. Centre-only checks can
+     * produce a route through a one-block gap that the villager cannot physically
+     * traverse, causing it to repeat the same failed step indefinitely.
+     */
+    private static boolean isSafeEntityPosition(World world, Location candidate,
+                                                Entity entity, Location origin) {
+        if (!isSafeStep(world, candidate, false, false)) return false;
+        BoundingBox currentBox = entity.getBoundingBox();
+        if (currentBox == null) return true;
+
+        BoundingBox candidateBox = currentBox.clone().shift(
+                candidate.getX() - origin.getX(),
+                candidate.getY() - origin.getY(),
+                candidate.getZ() - origin.getZ());
+        int minX = (int) Math.floor(candidateBox.getMinX());
+        int maxX = (int) Math.floor(candidateBox.getMaxX() - 1.0E-7);
+        int minZ = (int) Math.floor(candidateBox.getMinZ());
+        int maxZ = (int) Math.floor(candidateBox.getMaxZ() - 1.0E-7);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+            }
+        }
+        return !world.hasCollisionsIn(candidateBox);
     }
 
     private static long key(int x, int z) {
@@ -319,8 +364,7 @@ public final class ResidentMovementController {
         double dz = next.getZ() - current.getZ();
         BoundingBox nextBox = currentBox.clone().shift(dx, dy, dz);
 
-        int minX = nextBox.getMinX() == Math.floor(nextBox.getMinX())
-                ? (int) nextBox.getMinX() : (int) Math.floor(nextBox.getMinX());
+        int minX = (int) Math.floor(nextBox.getMinX());
         int maxX = (int) Math.floor(nextBox.getMaxX() - 1.0E-7);
         int minY = (int) Math.floor(nextBox.getMinY());
         int maxY = (int) Math.floor(nextBox.getMaxY() - 1.0E-7);
