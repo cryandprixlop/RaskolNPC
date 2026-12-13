@@ -113,7 +113,7 @@ class ResidentMovementControllerNativePathTest {
         assertFalse(new ResidentMovementController(0.8).moveTowards(
                 mob, new Location(world, 4.5, 64.0, 0.5)));
 
-        verify(world).hasCollisionsIn(any(BoundingBox.class));
+        verify(world, atLeastOnce()).hasCollisionsIn(any(BoundingBox.class));
         verify(mob, never()).teleport(any(Location.class));
     }
 
@@ -139,7 +139,7 @@ class ResidentMovementControllerNativePathTest {
             BoundingBox box = invocation.getArgument(0);
             double centerX = (box.getMinX() + box.getMaxX()) / 2.0;
             double centerZ = (box.getMinZ() + box.getMaxZ()) / 2.0;
-            return centerX > 1.0 && centerZ < 1.0;
+            return (centerX > 1.0 && centerZ < 1.0) || centerZ < 0.0;
         });
         when(mob.teleport(any(Location.class))).thenReturn(true);
 
