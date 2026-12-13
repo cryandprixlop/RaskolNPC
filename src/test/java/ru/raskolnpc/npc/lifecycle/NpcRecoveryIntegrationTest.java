@@ -74,6 +74,7 @@ class NpcRecoveryIntegrationTest {
         Entity restoredEntity = mock(Entity.class);
         UUID restoredEntityId = UUID.randomUUID();
         when(restoredEntity.getUniqueId()).thenReturn(restoredEntityId);
+        when(restoredEntity.isValid()).thenReturn(true);
         when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
 
         world.loadChunk(0, 0);
@@ -103,13 +104,16 @@ class NpcRecoveryIntegrationTest {
     void restoresNpcCreatedBeforeEntityWasSpawned() {
         Location savedLocation = new Location(world, 5.5, 72, 9.5, 45, 0);
         NpcRecord record = NpcRecord.create(NpcType.GUARD, "Interrupted guard",
-                null, null, null, null, NpcSpawnLocation.from(savedLocation));
+                null, null, null, null, NpcSpawnLocation.from(savedLocation))
+                .withState(ru.raskolnpc.npc.model.NpcState.ACTIVE);
         assertNull(record.entityUuid());
+        assertEquals(ru.raskolnpc.npc.model.NpcState.ACTIVE, record.state());
         registry.put(record);
 
         Entity restoredEntity = mock(Entity.class);
         UUID restoredEntityId = UUID.randomUUID();
         when(restoredEntity.getUniqueId()).thenReturn(restoredEntityId);
+        when(restoredEntity.isValid()).thenReturn(true);
         when(provider.spawn(eq(record), any(Location.class))).thenReturn(restoredEntity);
 
         world.loadChunk(0, 0);

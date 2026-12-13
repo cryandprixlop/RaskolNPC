@@ -25,12 +25,43 @@ public final class PaperNpcEntityProvider implements NpcEntityProvider {
             throw new NpcEntityException("Cannot spawn NPC without a loaded world.");
         }
 
-        Entity entity = location.getWorld().spawnEntity(
-                location, NpcEntityType.forNpcType(record.type()).entityType(), false);
+        org.bukkit.entity.EntityType entityType =
+                NpcEntityType.forNpcType(record.type()).entityType();
+        final Entity entity;
+        try {
+            entity = location.getWorld().spawnEntity(location, entityType, false);
+        } catch (RuntimeException spawnError) {
+            String details = "Paper rejected NPC entity spawn: npc=" + record.id()
+                    + ", npcType=" + record.type()
+                    + ", entityType=" + entityType
+                    + ", world=" + location.getWorld().getName()
+                    + ", position=" + location.getBlockX() + ","
+                    + location.getBlockY() + "," + location.getBlockZ()
+                    + ", chunk=" + (location.getBlockX() >> 4) + ","
+                    + (location.getBlockZ() >> 4)
+                    + ", cause=" + spawnError.getClass().getName()
+                    + ": " + spawnError.getMessage();
+            plugin.getLogger().log(java.util.logging.Level.SEVERE, details, spawnError);
+            throw new NpcEntityException(details, spawnError);
+        }
+        if (entity == null || !entity.isValid()) {
+            String details = "NPC spawn returned no live entity: npc=" + record.id()
+                    + ", type=" + entityType
+                    + ", world=" + location.getWorld().getName()
+                    + ", position=" + location.getBlockX() + ","
+                    + location.getBlockY() + "," + location.getBlockZ();
+            plugin.getLogger().warning(details);
+            if (entity != null) entity.remove();
+            throw new NpcEntityException(details);
+        }
         try {
             tagger.tag(entity, record.id());
             entity.setCustomName(record.name());
             entity.setCustomNameVisible(true);
+            if (!entity.isValid()) {
+                throw new NpcEntityException("NPC entity was removed during initialization: "
+                        + record.id());
+            }
             if (entity instanceof Mob mob) {
                 mob.setPersistent(true);
                 mob.setRemoveWhenFarAway(false);
@@ -39,7 +70,9 @@ public final class PaperNpcEntityProvider implements NpcEntityProvider {
             }
             return entity;
         } catch (RuntimeException exception) {
-            entity.remove();
+            if (entity.isValid()) entity.remove();
+            plugin.getLogger().warning("Could not initialize NPC entity " + record.id()
+                    + " (" + entity.getUniqueId() + "): " + exception.getMessage());
             throw new NpcEntityException("Could not initialize spawned NPC entity.", exception);
         }
     }

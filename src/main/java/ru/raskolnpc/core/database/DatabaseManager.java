@@ -15,6 +15,8 @@ import java.util.logging.Level;
 
 public final class DatabaseManager implements AutoCloseable {
 
+    private static final long SHUTDOWN_DRAIN_SECONDS = 2;
+
     private final JavaPlugin plugin;
     private final File databaseFile;
     private final ThreadPoolExecutor executor;
@@ -174,10 +176,9 @@ public final class DatabaseManager implements AutoCloseable {
 
         executor.shutdown();
         try {
-            if (!executor.awaitTermination(250, TimeUnit.MILLISECONDS)) {
-                // Do not block the server's main thread for many seconds during plugin
-                // disable. Accepted operations are allowed to drain on daemon workers;
-                // each operation owns and closes its own JDBC connection.
+            if (!executor.awaitTermination(SHUTDOWN_DRAIN_SECONDS, TimeUnit.SECONDS)) {
+                // Bound the server-thread wait, but give accepted SQLite operations a
+                // reasonable opportunity to commit before the JVM can stop daemon workers.
                 plugin.getLogger().warning(
                         "Database workers are still draining after plugin disable; "
                                 + "accepted operations will finish on daemon workers.");

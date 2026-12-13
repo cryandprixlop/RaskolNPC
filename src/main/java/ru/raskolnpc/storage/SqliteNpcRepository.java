@@ -18,7 +18,7 @@ import java.util.concurrent.CompletableFuture;
 
 public final class SqliteNpcRepository implements NpcRepository {
     private static final String SELECT_COLUMNS = """
-            id, type, name, owner_uuid, town_id, nation_id, state, data_json,
+            id, public_id, type, name, owner_uuid, town_id, nation_id, state, data_json,
             created_at, updated_at, entity_uuid, spawn_world_uuid,
             spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch
             """;
@@ -31,27 +31,57 @@ public final class SqliteNpcRepository implements NpcRepository {
 
     @Override
     public CompletableFuture<Void> insert(NpcRecord record) {
-        return database.execute(connection -> {
+        return database.transaction(connection -> {
+            // Acquire SQLite's write lock before searching for a free number.
+            // This serializes concurrent NPC creation across database workers.
+            try (var lock = connection.prepareStatement("""
+                    UPDATE npc_public_id_allocator
+                    SET lock_version = lock_version + 1 WHERE id = 1
+                    """)) {
+                if (lock.executeUpdate() != 1) {
+                    throw new SQLException("NPC public ID allocator is not initialized.");
+                }
+            }
+            int publicId;
+            try (var allocate = connection.prepareStatement("""
+                    WITH RECURSIVE ids(value) AS (
+                        SELECT 1000
+                        UNION ALL
+                        SELECT value + 1 FROM ids WHERE value < 9999
+                    )
+                    SELECT value FROM ids
+                    WHERE NOT EXISTS (SELECT 1 FROM npcs WHERE public_id = value)
+                    ORDER BY value LIMIT 1
+                    """);
+                 ResultSet result = allocate.executeQuery()) {
+                if (!result.next()) {
+                    throw new SQLException("All four-digit NPC public IDs are in use.");
+                }
+                publicId = result.getInt(1);
+            }
+
             String sql = """
                     INSERT INTO npcs (
-                        id, type, name, owner_uuid, town_id, nation_id, state, data_json,
+                        id, public_id, type, name, owner_uuid, town_id, nation_id, state, data_json,
                         entity_uuid, spawn_world_uuid, spawn_x, spawn_y, spawn_z,
                         spawn_yaw, spawn_pitch
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """;
             try (var statement = connection.prepareStatement(sql)) {
                 statement.setString(1, record.id().toString());
-                statement.setString(2, record.type().name());
-                statement.setString(3, record.name());
-                setNullable(statement, 4, uuid(record.ownerUuid()));
-                setNullable(statement, 5, record.townId());
-                setNullable(statement, 6, record.nationId());
-                statement.setString(7, record.state().name());
-                statement.setString(8, record.dataJson());
+                statement.setInt(2, publicId);
+                statement.setString(3, record.type().name());
+                statement.setString(4, record.name());
+                setNullable(statement, 5, uuid(record.ownerUuid()));
+                setNullable(statement, 6, record.townId());
+                setNullable(statement, 7, record.nationId());
+                statement.setString(8, record.state().name());
+                statement.setString(9, record.dataJson());
                 // Persist the spawn point even when entity_uuid is still null.
-                bindEntityLocation(statement, record, 9);
+                bindEntityLocation(statement, record, 10);
                 statement.executeUpdate();
             }
+            return null;
         });
     }
 
@@ -173,7 +203,7 @@ public final class SqliteNpcRepository implements NpcRepository {
                     result.getFloat("spawn_pitch"));
         }
         return new NpcRecord(
-                NpcId.fromString(result.getString("id")),
+                NpcId.fromString(result.getString("id"), result.getInt("public_id")),
                 NpcType.valueOf(result.getString("type")),
                 result.getString("name"),
                 owner == null ? null : UUID.fromString(owner),

@@ -25,6 +25,14 @@ public final class NpcRegistry {
         return Optional.ofNullable(records.get(id));
     }
 
+    /** Resolves a stable four-digit public ID without changing the internal UUID key. */
+    public Optional<NpcRecord> getByPublicId(int publicId) {
+        if (publicId < 1000 || publicId > 9999) return Optional.empty();
+        return records.values().stream()
+                .filter(record -> record.id().publicId() == publicId)
+                .findFirst();
+    }
+
     public Optional<NpcRecord> unregister(NpcId id) {
         return Optional.ofNullable(records.remove(id));
     }
