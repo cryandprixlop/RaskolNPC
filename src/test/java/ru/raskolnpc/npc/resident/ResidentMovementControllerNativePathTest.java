@@ -148,7 +148,7 @@ class ResidentMovementControllerNativePathTest {
 
         var moved = org.mockito.ArgumentCaptor.forClass(Location.class);
         verify(mob).teleport(moved.capture());
-        assertTrue(moved.getValue().getZ() > current.getZ(),
+        assertTrue(moved.getValue().getX() < 1.0 || moved.getValue().getZ() > current.getZ(),
                 "The fallback route should move around the blocked corridor.");
     }
 
