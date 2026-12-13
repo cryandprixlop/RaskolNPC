@@ -139,7 +139,8 @@ class ResidentMovementControllerNativePathTest {
             BoundingBox box = invocation.getArgument(0);
             double centerX = (box.getMinX() + box.getMaxX()) / 2.0;
             double centerZ = (box.getMinZ() + box.getMaxZ()) / 2.0;
-            return (centerX > 1.0 && centerZ < 1.0) || centerZ < 0.0;
+            return (centerX > 1.0 && centerX < 2.0 && centerZ < 1.0)
+                    || centerZ < 0.0;
         });
         when(mob.teleport(any(Location.class))).thenReturn(true);
 
